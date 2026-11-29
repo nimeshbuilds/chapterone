@@ -8,6 +8,31 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Record filesystem access before postcss loads. postcss/lib/previous-map.js
+// destructures existsSync, readFileSync and realpathSync from 'fs' at
+// require time, so these wrappers must be installed first. Tests 1 and 2
+// do not assert on this log.
+const fsAccess = [];
+function wrapFs(fn, orig) {
+  return function wrapped(target, ...rest) {
+    fsAccess.push({ fn, target: String(target) });
+    return orig.call(this, target, ...rest);
+  };
+}
+const origReadFileSync = fs.readFileSync;
+const origReadFile = fs.readFile;
+const origExistsSync = fs.existsSync;
+const origRealpathSync = fs.realpathSync;
+const origPromisesReadFile = fs.promises.readFile;
+fs.readFileSync = wrapFs('readFileSync', origReadFileSync);
+fs.readFile = wrapFs('readFile', origReadFile);
+fs.existsSync = wrapFs('existsSync', origExistsSync);
+fs.realpathSync = wrapFs('realpathSync', origRealpathSync);
+fs.promises.readFile = function wrappedPromisesReadFile(target, ...rest) {
+  fsAccess.push({ fn: 'promises.readFile', target: String(target) });
+  return origPromisesReadFile.call(this, target, ...rest);
+};
+
 // Count constructions before postcss loads, because postcss captures the
 // constructor when its modules are first required.
 const helper = require('source-map-js');
@@ -42,14 +67,24 @@ test('art CSS sanitization fixture: embedded inline directive comment builds no 
   assert.strictEqual(out.replace(/\n/g, ''), NORMAL_OUT);
 });
 
+// Regression guard (not a fail-before): postcss 8.5.28 already declines a
+// non-trusted file-path annotation when `from` is unset, so this also
+// passes against 7e375cea aiArt.js (no map:false). The spies below lock
+// that no .map or sourceMappingURL-referenced file is read during parse.
 test('art CSS sanitization fixture: embedded file directive comment reads no local file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chapterone-art-css-'));
   try {
     const target = path.join(dir, 'aux.json');
     fs.writeFileSync(target, Buffer.from(META, 'base64'));
     constructed = 0;
+    fsAccess.length = 0;
     const out = sanitizeHtml(art(`${NORMAL_CSS}\n${DIRECTIVE(target)}`));
     assert.strictEqual(constructed, 0);
+    const hits = fsAccess.filter((entry) => {
+      const t = entry.target;
+      return t === target || t.startsWith(dir) || /\.map$/i.test(t);
+    });
+    assert.strictEqual(hits.length, 0, `unexpected fs access: ${JSON.stringify(hits)}`);
     assert.strictEqual(out.replace(/\n/g, ''), NORMAL_OUT);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
