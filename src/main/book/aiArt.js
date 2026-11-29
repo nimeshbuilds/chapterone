@@ -175,7 +175,9 @@ function safeCssValue(value) {
 /** Keep static layout/painting declarations, never imports, fonts or URLs. */
 function cleanCss(source, inline = false) {
   try {
-    const tree = postcss.parse(inline ? `a{${source}}` : source, { from: undefined });
+    // Parse untrusted art CSS as plain CSS only: map:false keeps embedded comment
+    // directives from triggering any auxiliary metadata processing.
+    const tree = postcss.parse(inline ? `a{${source}}` : source, { from: undefined, map: false });
     if (inline && (tree.nodes.length !== 1 || tree.first.type !== 'rule')) return '';
     tree.walkAtRules((rule) => rule.remove());
     tree.walkComments((comment) => comment.remove());
