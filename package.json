@@ -65,7 +65,7 @@
     "sanitize-html": "2.18.2"
   },
   "devDependencies": {
-    "electron": "44.11.2",
+    "electron": "44.11.6",
     "electron-builder": "26.15.3"
   },
   "build": {
