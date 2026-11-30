@@ -68,6 +68,13 @@
     "electron": "44.11.6",
     "electron-builder": "26.15.3"
   },
+  "overrides": {
+    "archiver-utils@5.0.2": {
+      "glob": "14.0.7"
+    },
+    "minimatch@9": "11.0.9",
+    "minimatch@10": "11.0.9"
+  },
   "build": {
     "appId": "com.modulagent.chapterone",
     "productName": "ChapterOne",
