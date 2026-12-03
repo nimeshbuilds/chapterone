@@ -73,7 +73,9 @@
       "glob": "14.0.7"
     },
     "minimatch@9": "11.0.9",
-    "minimatch@10": "11.0.9"
+    "minimatch@10": "11.0.9",
+    "tar": "8.0.2",
+    "cross-spawn": "7.1.0"
   },
   "build": {
     "appId": "com.modulagent.chapterone",
