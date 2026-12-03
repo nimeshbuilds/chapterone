@@ -62,11 +62,20 @@
     "marked": "^4.3.0",
     "nodemailer": "10.0.10",
     "postcss": "8.5.28",
-    "sanitize-html": "2.17.7"
+    "sanitize-html": "2.18.2"
   },
   "devDependencies": {
-    "electron": "44.4.3",
+    "electron": "44.11.6",
     "electron-builder": "26.15.3"
+  },
+  "overrides": {
+    "archiver-utils@5.0.2": {
+      "glob": "14.0.7"
+    },
+    "minimatch@9": "11.0.9",
+    "minimatch@10": "11.0.9",
+    "tar": "8.0.2",
+    "cross-spawn": "7.1.0"
   },
   "build": {
     "appId": "com.modulagent.chapterone",
