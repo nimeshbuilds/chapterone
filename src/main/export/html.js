@@ -7,8 +7,6 @@ const { cssForBand } = require('../book/ageBands');
 const { tidyProse } = require('../book/typography');
 const { sanitizeBookHtml } = require('./sanitize');
 
-marked.setOptions({ mangle: false, headerIds: true, headerPrefix: 'h-' });
-
 /** Read an on-disk image file into a data URI (for self-contained HTML/PDF). */
 function fileToDataUri(file, mime) {
   try { return `data:${mime || 'image/png'};base64,` + fs.readFileSync(file).toString('base64'); }

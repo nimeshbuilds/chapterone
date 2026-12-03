@@ -45,7 +45,8 @@ function renderMarkdown(markdown, source, pages, repository) {
   const headings = [];
   const ids = new Map();
   const renderer = new marked.Renderer();
-  renderer.heading = (text, level) => {
+  renderer.heading = function ({ tokens, depth: level }) {
+    const text = this.parser.parseInline(tokens);
     const base = headingId(text);
     const count = ids.get(base) || 0;
     ids.set(base, count + 1);
@@ -53,9 +54,15 @@ function renderMarkdown(markdown, source, pages, repository) {
     if (level === 2 || level === 3) headings.push({ id, level, text: textOnly(text) });
     return `<h${level} id="${escape(id)}">${text}<a class="heading-anchor" href="#${escape(id)}" aria-label="Link to ${escape(textOnly(text))}">#</a></h${level}>\n`;
   };
-  renderer.link = (href, title, text) => `<a href="${escape(rewriteLink(href, source, pages, repository))}"${title ? ` title="${escape(title)}"` : ''}>${text}</a>`;
-  renderer.table = (header, body) => `<div class="table-wrap" role="region" tabindex="0" aria-label="Scrollable comparison table"><table><thead>${header}</thead><tbody>${body}</tbody></table></div>`;
-  const raw = marked.parse(markdown.replace(/^# [^\n]+\n+/, ''), { renderer, mangle: false, headerIds: false });
+  renderer.link = function ({ href, title, tokens }) {
+    const text = this.parser.parseInline(tokens);
+    return `<a href="${escape(rewriteLink(href, source, pages, repository))}"${title ? ` title="${escape(title)}"` : ''}>${text}</a>`;
+  };
+  const defaultTable = marked.Renderer.prototype.table;
+  renderer.table = function (token) {
+    return `<div class="table-wrap" role="region" tabindex="0" aria-label="Scrollable comparison table">${defaultTable.call(this, token)}</div>`;
+  };
+  const raw = marked.parse(markdown.replace(/^# [^\n]+\n+/, ''), { renderer });
   const html = sanitizeHtml(raw, {
     allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img'],
     allowedAttributes: {
