@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 const { randomUUID } = require('crypto');
 const { chapterToHtml, escapeHtml, creditsHtml, BOOK_CSS } = require('./html');
 const { mimeForExt } = require('../book/images');
@@ -73,7 +73,7 @@ function generateEpub(book, outPath) {
       : (sanitizeSvg(book.coverSvg) ? { name: 'cover.svg', svg: sanitizeSvg(book.coverSvg), mime: 'image/svg+xml' } : null);
 
     const output = fs.createWriteStream(outPath);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     output.on('close', () => resolve(outPath));
     output.on('error', reject); // disk-full/permission errors must reject, not crash the process
     archive.on('error', reject);
