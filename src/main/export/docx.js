@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 
 // A .docx is a ZIP of OOXML parts. We hand-roll the minimal set (like the
 // hand-rolled EPUB in epub.js) so no new dependencies are needed.
@@ -192,7 +192,7 @@ async function exportDocx(book, outPath) {
   const doc = documentXml(book);
   await new Promise((resolve, reject) => {
     const output = fs.createWriteStream(outPath);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     output.on('close', resolve);
     output.on('error', reject);
     archive.on('error', reject);
