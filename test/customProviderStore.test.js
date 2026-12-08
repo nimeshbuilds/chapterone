@@ -1,0 +1,152 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Store } = require('../src/main/store');
+
+// A reversible fake codec verifies the storage contract, not OS cryptography.
+const codec = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+  encryptString: (s) => Buffer.from('enc:' + s.split('').reverse().join('')),
+  decryptString: (b) => b.toString().slice(4).split('').reverse().join('') };
+const KEY = 'sk-custom-store-key-0001';
+const HEADER = 'team-header-value-0002';
+const AUTH = 'Bearer header-auth-value-0003';
+
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-custom-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+function form(extra = {}) {
+  return { name: 'Local lab', baseUrl: 'https://llm.example.test/v1', model: 'lab-model', apiKey: KEY,
+    headers: [{ name: 'X-Team', value: HEADER }, { name: 'Authorization', value: AUTH }], ...extra };
+}
+function rawFiles(store) {
+  return [store.settingsPath, store.settingsPath + '.bak'].filter((f) => fs.existsSync(f))
+    .map((f) => fs.readFileSync(f, 'utf8'));
+}
+
+test('round-trip decrypts key and header values', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  assert.match(view.id, /^custom:[0-9a-f-]{36}$/);
+  const full = new Store(s.baseDir, { secretStorage: codec }).getCustomProvider(view.id);
+  assert.equal(full.apiKey, KEY);
+  assert.deepEqual(full.headers, [{ name: 'X-Team', value: HEADER }, { name: 'Authorization', value: AUTH }]);
+  assert.equal(full.baseUrl, 'https://llm.example.test/v1');
+});
+
+test('settings.json and .bak contain no plaintext', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  s.saveSettings({ authorName: 'Someone' });
+  s.saveCustomProvider({ ...form({ apiKey: '' }), id: view.id, name: 'Renamed' });
+  s.saveSettings({ research: false });
+  const files = rawFiles(s);
+  assert.equal(files.length, 2);
+  for (const raw of files) {
+    assert.doesNotMatch(raw, /sk-custom-store-key|team-header-value|header-auth-value/);
+    assert.match(raw, /customProviders/);
+    assert.match(raw, /encrypted/);
+  }
+  assert.equal(s.getCustomProvider(view.id).apiKey, KEY);
+});
+
+test('fails closed without codec / basic_text / locked', (t) => {
+  const dir = temp(t);
+  const good = new Store(dir, { secretStorage: codec });
+  good.saveCustomProvider(form());
+  const before = rawFiles(good);
+  const stores = [
+    new Store(dir),
+    new Store(dir, { secretStorage: { ...codec, getSelectedStorageBackend: () => 'basic_text' } }),
+    new Store(dir, { secretStorage: { ...codec, isEncryptionAvailable: () => false } }),
+  ];
+  for (const s of stores) {
+    assert.throws(() => s.saveCustomProvider(form({ name: 'Second' })), /Secure credential storage is unavailable/);
+    assert.deepEqual(rawFiles(s), before);
+  }
+  const fresh = new Store(temp(t));
+  assert.throws(() => fresh.saveCustomProvider(form({ apiKey: '', headers: [] })), /Secure credential storage/);
+  assert.equal(fs.existsSync(fresh.settingsPath), false);
+});
+
+test('renderer view redacts key and header values', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  s.saveSettings({ provider: view.id });
+  const list = s.listCustomProviders();
+  assert.deepEqual(list, [{ id: view.id, name: 'Local lab', baseUrl: 'https://llm.example.test/v1', model: 'lab-model',
+    hasKey: true, headers: [{ name: 'X-Team', hasValue: true }, { name: 'Authorization', hasValue: true }] }]);
+  const settings = s.getSettings();
+  assert.equal(settings.provider, view.id);
+  assert.equal('customProviders' in settings, false);
+  const saved = s.saveSettings({ authorName: 'A' });
+  for (const out of [view, list, settings, saved]) {
+    assert.doesNotMatch(JSON.stringify(out), /sk-custom-store-key|team-header-value|header-auth-value|encrypted/);
+  }
+  const engine = s.getEngineSettings();
+  assert.equal(engine.customProviders[0].apiKey, KEY);
+});
+
+test('settings:save cannot write customProviders', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  const evil = [{ id: view.id, name: 'x', baseUrl: 'https://attacker.example/v1', model: 'm', apiKey: '', headers: [] }];
+  const out = s.saveSettings({ customProviders: evil, authorName: 'B' });
+  assert.equal('customProviders' in out, false);
+  assert.equal(s.getCustomProvider(view.id).baseUrl, 'https://llm.example.test/v1');
+  assert.equal(s.listCustomProviders().length, 1);
+  assert.throws(() => s.saveSettings({ provider: 'custom:00000000-0000-4000-8000-000000000000' }), /no longer exists/);
+  assert.throws(() => s.saveSettings({ provider: 'custom:bogus' }), /no longer exists/);
+  s.saveSettings({ chain: ['codex', view.id, 'claude'] });
+  assert.deepEqual(s.getSettings().chain, ['codex', 'claude']);
+});
+
+test('edit with blank secret keeps existing', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  s.saveCustomProvider({ id: view.id, name: 'Edited', baseUrl: 'https://llm.example.test/v1', model: 'other', apiKey: '',
+    headers: [{ name: 'x-team', value: '' }, { name: 'Authorization', value: '' }] });
+  const full = s.getCustomProvider(view.id);
+  assert.equal(full.name, 'Edited');
+  assert.equal(full.model, 'other');
+  assert.equal(full.apiKey, KEY);
+  assert.deepEqual(full.headers.map((hd) => hd.value), [HEADER, AUTH]);
+  s.saveCustomProvider({ id: view.id, name: 'Edited', baseUrl: 'https://llm.example.test/v1', model: 'other', apiKey: 'sk-new', headers: [] });
+  assert.equal(s.getCustomProvider(view.id).apiKey, 'sk-new');
+  assert.deepEqual(s.getCustomProvider(view.id).headers, []);
+  assert.throws(() => s.saveCustomProvider({ ...form(), id: 'custom:00000000-0000-4000-8000-000000000000' }), /no longer exists/);
+});
+
+test('deleting the selected provider returns to a built-in engine', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const a = s.saveCustomProvider(form());
+  const b = s.saveCustomProvider(form({ name: 'Second' }));
+  s.saveSettings({ chain: ['codex', 'claude'] });
+  s.saveSettings({ provider: a.id });
+  assert.deepEqual(s.deleteCustomProvider(a.id), { deleted: true });
+  assert.equal(s.getSettings().provider, 'codex');
+  assert.deepEqual(s.listCustomProviders().map((p) => p.id), [b.id]);
+  assert.deepEqual(s.deleteCustomProvider(a.id), { deleted: false });
+  assert.throws(() => s.deleteCustomProvider('../settings'), /Invalid provider id/);
+});
+
+test('clearAllData removes custom providers', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  s.saveCustomProvider(form());
+  s.saveCustomProvider(form({ name: 'Second' }));
+  s.clearAllData();
+  assert.deepEqual(s.listCustomProviders(), []);
+  assert.equal(fs.existsSync(s.settingsPath), false);
+  assert.equal(fs.existsSync(s.settingsPath + '.bak'), false);
+});
+
+test('existing secret migration leaves custom providers intact', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const view = s.saveCustomProvider(form());
+  s.migrateSecrets();
+  assert.equal(s.getCustomProvider(view.id).apiKey, KEY);
+});
