@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Add custom OpenAI-compatible providers (#28). In Settings → Custom providers, add one or more endpoints with a name, a base URL up to `/v1`, an API key, a model ID and optional headers, then select one in the engine picker. Requests go to `{base URL}/chat/completions` with streaming. Test connection reads `{base URL}/models` or sends a fixed one-token request. Keys and header values are stored encrypted and are not shown again. A custom provider writes on its own, without falling back to the built-in engines, and has no web research. Deleting a provider removes it from the settings backup too. Built-in providers are unchanged.
+- Add custom OpenAI-compatible providers (#28). In Settings → Custom providers, add one or more endpoints with a name, a base URL up to `/v1`, an API key, a model ID and optional headers, then select one in the engine picker. Requests go to `{base URL}/chat/completions` with streaming. Test connection reads `{base URL}/models` or sends a fixed one-token request. Keys and header values are stored encrypted and are not shown again. A custom provider writes on its own, without falling back to the built-in engines, and has no web research. Saving, editing or deleting a provider updates the settings backup to match, so replaced or removed keys and header values do not stay in it. Built-in providers are unchanged.
 
 ## [0.3.0] — 2026-09-23
 

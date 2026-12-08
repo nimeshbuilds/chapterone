@@ -234,7 +234,9 @@ class Store {
     const encoded = this._encryptCustom(provider);
     const next = existingStored ? stored.map((p) => (p.id === provider.id ? encoded : p)) : [...stored, encoded];
     if (next.length > MAX_CUSTOM_PROVIDERS) throw new Error(`Up to ${MAX_CUSTOM_PROVIDERS} custom providers can be saved.`);
-    this._writeCustomProviders(next);
+    // Saving or editing also writes settings.json.bak to match settings.json,
+    // so a replaced key or header value does not stay in the backup.
+    this._writeCustomProviders(next, {}, { replaceBackup: true });
     return redactCustomProvider(provider);
   }
 

@@ -215,3 +215,56 @@ test('deleting one provider keeps the others in both settings files', (t) => {
   assert.equal(fromBackup.getCustomProvider(b.id).apiKey, 'sk-custom-store-key-0004');
   assert.equal(fromBackup.getCustomProvider(a.id), null);
 });
+
+test('an edit that replaces the key and a header value removes the old encrypted values from both settings files', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const v = s.saveCustomProvider(form());
+  const oldKey = codec.encryptString(KEY).toString('base64');
+  const oldHeader = codec.encryptString(HEADER).toString('base64');
+  const newKey = 'sk-custom-store-key-0005';
+  const newHeader = 'team-header-value-0006';
+  s.saveCustomProvider(form({ id: v.id, apiKey: newKey, headers: [{ name: 'X-Team', value: newHeader }, { name: 'Authorization', value: AUTH }] }));
+  const live = fs.readFileSync(s.settingsPath, 'utf8');
+  const bak = fs.readFileSync(s.settingsPath + '.bak', 'utf8');
+  for (const [name, raw] of [['settings.json', live], ['settings.json.bak', bak]]) {
+    assert.equal(raw.includes(oldKey), false, name);
+    assert.equal(raw.includes(oldHeader), false, name);
+    assert.ok(raw.includes(codec.encryptString(newKey).toString('base64')), name);
+    assert.ok(raw.includes(codec.encryptString(newHeader).toString('base64')), name);
+  }
+  assert.equal(bak, live);
+  const full = s.getCustomProvider(v.id);
+  assert.equal(full.apiKey, newKey);
+  assert.deepEqual(full.headers.map((hd) => hd.value), [newHeader, AUTH]);
+});
+
+test('an unreadable settings.json fallback does not bring replaced key or header values back', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const v = s.saveCustomProvider(form());
+  s.saveCustomProvider(form({ id: v.id, apiKey: 'sk-custom-store-key-0005',
+    headers: [{ name: 'X-Team', value: 'team-header-value-0006' }, { name: 'Authorization', value: AUTH }] }));
+  fs.writeFileSync(s.settingsPath, '{corrupt');
+  const fromBackup = new Store(s.baseDir, { secretStorage: codec });
+  const full = fromBackup.getCustomProvider(v.id);
+  assert.equal(full.apiKey, 'sk-custom-store-key-0005');
+  assert.deepEqual(full.headers.map((hd) => hd.value), ['team-header-value-0006', AUTH]);
+  const bak = fs.readFileSync(s.settingsPath + '.bak', 'utf8');
+  assert.equal(bak.includes(codec.encryptString(KEY).toString('base64')), false);
+  assert.equal(bak.includes(codec.encryptString(HEADER).toString('base64')), false);
+});
+
+test('plain saves of custom providers still work and both settings files match', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const a = s.saveCustomProvider(form({ name: 'A' }));
+  const b = s.saveCustomProvider(form({ name: 'B', apiKey: 'sk-custom-store-key-0007' }));
+  assert.deepEqual(s.listCustomProviders().map((p) => p.name), ['A', 'B']);
+  assert.equal(s.getCustomProvider(a.id).apiKey, KEY);
+  assert.equal(s.getCustomProvider(b.id).apiKey, 'sk-custom-store-key-0007');
+  assert.equal(fs.readFileSync(s.settingsPath + '.bak', 'utf8'), fs.readFileSync(s.settingsPath, 'utf8'));
+  for (const raw of rawFiles(s)) assert.doesNotMatch(raw, /sk-custom-store-key|team-header-value/);
+  const settings = s.saveSettings({ theme: 'dark' });
+  assert.equal(settings.theme, 'dark');
+  assert.deepEqual(s.listCustomProviders().map((p) => p.name), ['A', 'B']);
+  assert.deepEqual(s.deleteCustomProvider(a.id), { deleted: true });
+  assert.deepEqual(s.listCustomProviders().map((p) => p.name), ['B']);
+});
