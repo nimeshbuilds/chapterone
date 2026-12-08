@@ -150,3 +150,27 @@ test('existing secret migration leaves custom providers intact', (t) => {
   s.migrateSecrets();
   assert.equal(s.getCustomProvider(view.id).apiKey, KEY);
 });
+
+test('the smoke-test credential codec is unreachable from application code', () => {
+  // scripts/smoke.cjs installs a fake safeStorage codec for headless Linux.
+  // Application code must not reference it or offer any switch to enable it.
+  const root = path.join(__dirname, '..', 'src');
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f); else files.push(f);
+    }
+  };
+  walk(root);
+  assert.ok(files.length > 20);
+  for (const f of files) {
+    const text = fs.readFileSync(f, 'utf8');
+    assert.doesNotMatch(text, /smoke|installSmokeSafeStorage|scripts[\\/]/i, path.relative(root, f));
+  }
+  const main = fs.readFileSync(path.join(root, 'main', 'main.js'), 'utf8');
+  assert.match(main, /const \{[^}]*\bsafeStorage\b[^}]*\} = require\('electron'\)/);
+  assert.match(main, /new Store\(app\.getPath\('userData'\), \{ secretStorage: safeStorage \}\)/);
+  const envReads = files.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => m[1]));
+  assert.deepEqual([...new Set(envReads)].filter((n) => /SAFE|STORAGE|CODEC|SMOKE|KEYRING|SECRET/.test(n)), []);
+});
