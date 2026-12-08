@@ -42,37 +42,73 @@ function loopbackLookup(hostname, options, callback) {
   });
 }
 
-/** Returns a function that masks every configured secret in a piece of text. */
+const DETAIL_LIMIT = 200;
+const MIN_PREFIX = 8;
+
+/**
+ * Returns a function that masks every configured secret in a piece of text:
+ * the value itself, its URL-encoded and JSON-escaped forms, the token part of
+ * a "Bearer/Basic/Token <value>" header, and a whitespace-collapsed form.
+ * Callers mask the full text first and only then normalize or shorten it.
+ */
 function makeScrubber(secrets) {
   const variants = new Set();
+  const values = [];
   for (const s of secrets) {
     if (typeof s !== 'string' || !s) continue;
-    variants.add(s);
-    variants.add(encodeURIComponent(s));
-    variants.add(JSON.stringify(s).slice(1, -1));
+    values.push(s);
+    const forms = [s];
     const scheme = /^\s*(?:bearer|basic|token)\s+(\S.*)$/i.exec(s);
-    if (scheme) variants.add(scheme[1].trim());
+    if (scheme) forms.push(scheme[1].trim());
+    for (const form of forms) {
+      for (const f of [form, form.replace(/\s+/g, ' ').trim()]) {
+        if (!f) continue;
+        variants.add(f);
+        variants.add(encodeURIComponent(f));
+        variants.add(JSON.stringify(f).slice(1, -1));
+      }
+    }
   }
   const list = [...variants].filter(Boolean).sort((a, b) => b.length - a.length);
-  return (text) => {
+  const scrub = (text) => {
     let out = String(text == null ? '' : text);
     for (const v of list) out = out.split(v).join(REDACTED);
     return out;
   };
+  /** Mask, then cut to `limit` chars; a trailing start of a value is masked too. */
+  scrub.limit = (text, limit) => {
+    let out = scrub(text);
+    if (out.length <= limit) return out;
+    out = out.slice(0, limit);
+    for (const v of values) {
+      if (v.length < MIN_PREFIX) continue;
+      for (let k = Math.min(v.length - 1, out.length); k >= MIN_PREFIX; k--) {
+        if (out.endsWith(v.slice(0, k))) { out = out.slice(0, out.length - k) + REDACTED; break; }
+      }
+    }
+    return out;
+  };
+  return scrub;
 }
 
-function errorDetail(body) {
+/**
+ * The provider's own error text: masked on the full raw body, then parsed,
+ * masked again, whitespace-normalized, and only then shortened.
+ */
+function errorDetail(body, scrub = makeScrubber([])) {
+  const masked = scrub(body);
   let detail = '';
   try {
-    const j = JSON.parse(body);
+    const j = JSON.parse(masked);
     const e = j && j.error;
     detail = typeof e === 'string' ? e : (e && e.message) || (j && j.message) || '';
   } catch (_) { detail = ''; }
-  return String(detail).replace(/\s+/g, ' ').trim().slice(0, 200);
+  detail = scrub(String(detail)).replace(/\s+/g, ' ').trim();
+  return scrub.limit(detail, DETAIL_LIMIT);
 }
 
-function describeHttpError(label, status, body) {
-  const detail = errorDetail(body);
+function describeHttpError(label, status, body, scrub) {
+  const detail = errorDetail(body, scrub);
   const suffix = detail ? ` (${detail})` : '';
   if (status === 401 || status === 403) {
     return `${label} rejected the request as unauthorized (HTTP ${status}). Check the API key and headers in Settings.${suffix}`;
@@ -192,7 +228,7 @@ class OpenAICompatAdapter {
 
   /** Error with every configured secret masked; keeps cancellation recognizable. */
   _clean(err) {
-    const e = new Error(this._scrub((err && err.message) || String(err)).slice(0, 600));
+    const e = new Error(this._scrub.limit((err && err.message) || String(err), 600));
     if (err && err.name === 'AbortError') e.name = 'AbortError';
     if (err && typeof err.code === 'string') e.code = err.code;
     return e;
@@ -222,6 +258,7 @@ class OpenAICompatAdapter {
     const transport = isHttps ? https : http;
     const maxBytes = opts.maxBytes || MAX_RESPONSE_BYTES;
     const label = this.label;
+    const scrub = this._scrub;
     return new Promise((resolve, reject) => {
       let settled = false;
       let timer = null;
@@ -263,7 +300,7 @@ class OpenAICompatAdapter {
           if (!data || data === '[DONE]') return;
           let j;
           try { j = JSON.parse(data); } catch (_) { return; }
-          if (j && j.error) { streamError = errorDetail(JSON.stringify(j)) || 'stream error'; return; }
+          if (j && j.error) { streamError = errorDetail(data, scrub) || 'stream error'; return; }
           const choice = j && Array.isArray(j.choices) ? j.choices[0] : null;
           const delta = choice ? contentText((choice.delta && choice.delta.content) || (choice.message && choice.message.content)) : '';
           if (delta) { text += delta; if (opts.onDelta) opts.onDelta(delta); }
@@ -292,7 +329,7 @@ class OpenAICompatAdapter {
           if (!res.complete) finish(reject, new Error(`${label} connection lost mid-response (network). Retrying is safe.`));
         });
         res.on('end', () => {
-          if (!ok) return finish(reject, new Error(describeHttpError(label, status, body)));
+          if (!ok) return finish(reject, new Error(describeHttpError(label, status, body, scrub)));
           if (streamed) {
             readLine(pending.trim());
             if (streamError && !text) return finish(reject, new Error(`${label} reported an error: ${streamError}`));
