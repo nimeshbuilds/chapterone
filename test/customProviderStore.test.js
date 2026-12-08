@@ -174,3 +174,44 @@ test('the smoke-test credential codec is unreachable from application code', () 
   const envReads = files.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => m[1]));
   assert.deepEqual([...new Set(envReads)].filter((n) => /SAFE|STORAGE|CODEC|SMOKE|KEYRING|SECRET/.test(n)), []);
 });
+
+test('deleting a provider removes it from settings.json.bak as well', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const v = s.saveCustomProvider(form());
+  s.saveSettings({ provider: v.id });
+  const cipher = codec.encryptString(KEY).toString('base64');
+  assert.ok(fs.readFileSync(s.settingsPath, 'utf8').includes(cipher));
+  assert.deepEqual(s.deleteCustomProvider(v.id), { deleted: true });
+  for (const f of [s.settingsPath, s.settingsPath + '.bak']) {
+    const raw = fs.readFileSync(f, 'utf8');
+    assert.equal(raw.includes(cipher), false, f);
+    assert.equal(raw.includes(v.id), false, f);
+  }
+});
+
+test('a deleted provider does not come back when settings.json is unreadable', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const v = s.saveCustomProvider(form());
+  s.saveSettings({ provider: v.id });
+  s.deleteCustomProvider(v.id);
+  fs.writeFileSync(s.settingsPath, '{corrupt');
+  const reread = new Store(s.baseDir, { secretStorage: codec });
+  for (const store of [s, reread]) {
+    assert.equal(store.listCustomProviders().length, 0);
+    assert.equal(store.getCustomProvider(v.id), null);
+    assert.notEqual(store.getSettings().provider, v.id);
+  }
+});
+
+test('deleting one provider keeps the others in both settings files', (t) => {
+  const s = new Store(temp(t), { secretStorage: codec });
+  const a = s.saveCustomProvider(form({ name: 'A' }));
+  const b = s.saveCustomProvider(form({ name: 'B', apiKey: 'sk-custom-store-key-0004' }));
+  s.deleteCustomProvider(a.id);
+  assert.deepEqual(s.listCustomProviders().map((p) => p.id), [b.id]);
+  fs.writeFileSync(s.settingsPath, '{corrupt');
+  const fromBackup = new Store(s.baseDir, { secretStorage: codec });
+  assert.deepEqual(fromBackup.listCustomProviders().map((p) => p.id), [b.id]);
+  assert.equal(fromBackup.getCustomProvider(b.id).apiKey, 'sk-custom-store-key-0004');
+  assert.equal(fromBackup.getCustomProvider(a.id), null);
+});

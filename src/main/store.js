@@ -247,17 +247,19 @@ class Store {
     const patch = settings.provider === id
       ? { provider: (settings.chain || []).find((p) => PROVIDER_IDS.includes(p)) || 'claude' }
       : {};
-    this._writeCustomProviders(next, patch);
+    // settings.json.bak is rewritten with the post-delete settings too, so a
+    // later fallback read of the backup cannot bring the provider back.
+    this._writeCustomProviders(next, patch, { replaceBackup: true });
     return { deleted: true };
   }
 
-  _writeCustomProviders(list, patch = {}) {
+  _writeCustomProviders(list, patch = {}, { replaceBackup = false } = {}) {
     const previous = this.getSettings();
     const storedCustom = this._storedCustomProviders();
     const encoded = this._secrets(deepMerge(previous, patch), true);
-    const backup = this._secrets(previous, true);
     if (list.length) encoded.customProviders = list;
-    if (storedCustom.length) backup.customProviders = storedCustom;
+    const backup = replaceBackup ? structuredClone(encoded) : this._secrets(previous, true);
+    if (!replaceBackup && storedCustom.length) backup.customProviders = storedCustom;
     this._writeJsonAtomic(this.settingsPath + '.bak', backup);
     this._writeJsonAtomic(this.settingsPath, encoded);
   }
