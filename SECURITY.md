@@ -12,6 +12,7 @@ ChapterOne has no application backend, analytics SDK or automatic crash upload. 
 
 - Claude Code, Codex and Grok send prompts and manuscript context to their respective services. Research additionally uses their web tools.
 - Gemini text generation uses Google's REST API with your key. This is separate from Gemini CLI, which still supports Google login.
+- A custom OpenAI-compatible provider receives prompts and manuscript excerpts at the base URL you configure, together with its API key and any headers you add. It writes on its own: it is never part of the automatic fallback chain, and it has no web research. `https://` is required, except plain `http://` for `localhost`, `127.0.0.1` and `[::1]`. Redirects are not followed. Test connection reads the endpoint's model list, or sends a fixed one-token request; it never sends manuscript text.
 - Nano Banana sends illustration prompts and selected character reference photos to Google's image service.
 - ElevenLabs receives narration text and, when explicitly requested, voice-cloning samples. Voice cloning requires the user's consent in the app.
 - SMTP delivery sends the selected manuscript to your configured mail server and recipient. macOS Mail hand-off creates a draft; on Windows the saved file is revealed for manual attachment.
@@ -22,6 +23,8 @@ Providers have their own billing, retention and account policies. Automatic fall
 ## Local storage and secrets
 
 Books, character photos, exports and audio are unencrypted local files. Protect the OS account and use device encryption where needed. Settings credentials (Gemini text/image keys, ElevenLabs key, SMTP password) are encrypted with Electron `safeStorage`: macOS Keychain or Windows DPAPI. They are decrypted in the running app and settings UI. This protects the stored value; it does not protect against software already controlling your account or a compromised main process.
+
+Custom provider API keys and header values, including an `Authorization` header, are encrypted with the same OS credential storage and are read only by the main process. The settings window receives each provider's name, base URL, model ID and header names, plus whether a key or value is saved; saved values are never shown again, and leaving a field blank keeps the saved value. A custom provider cannot be saved when secure OS storage is unavailable. Messages shown for custom provider errors, and errors saved with a paused book, have the configured key and header values masked. Settings saves from the window cannot change custom providers; they are changed only through the custom provider form.
 
 The app migrates existing plaintext settings and their backup when secure OS storage is available. It refuses credential persistence if secure storage is unavailable, and refuses to silently reset unreadable existing settings. Copied encrypted settings cannot serve as a portable credential backup for another OS account. Old OS backups may retain prior plaintext settings.
 
