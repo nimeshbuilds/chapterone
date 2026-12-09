@@ -54,6 +54,7 @@ const { safeFilename } = require('./util');
 const { isTrustedSender } = require('./security');
 const { audioCachePath } = require('./book/audioCache');
 const { loginCommand } = require('./cli/loginCommand');
+const { OpenAICompatAdapter } = require('./cli/openaiCompatAdapter');
 
 function registerIpc(store) {
   /** Active generation jobs: jobId -> AbortController */
@@ -163,6 +164,17 @@ function registerIpc(store) {
     const result = store.clearAllData();
     openedFiles.clear();
     return result;
+  }));
+  // ---- custom OpenAI-compatible providers ----
+  // The renderer only ever receives the redacted view (no key, no header
+  // values). custom:test takes a provider id only, never prompt text.
+  handle('custom:list', wrap(async () => store.listCustomProviders()));
+  handle('custom:save', wrap(async (_e, provider) => store.saveCustomProvider(provider)));
+  handle('custom:delete', wrap(async (_e, id) => store.deleteCustomProvider(id)));
+  handle('custom:test', wrap(async (_e, id) => {
+    const provider = store.getCustomProvider(id);
+    if (!provider) throw new Error('That custom provider no longer exists.');
+    return new OpenAICompatAdapter(provider).testConnection();
   }));
   handle('meta:models', wrap(async () => ({
     claude: modelsFor('claude'),
@@ -393,10 +405,10 @@ function registerIpc(store) {
     return installProviderCli(provider, { command, onLine });
   }));
   handle('model:verify', wrap(async (_e, provider, model) => {
-    return verifyModel(provider, model, store.getSettings());
+    return verifyModel(provider, model, store.getEngineSettings(provider));
   }));
   handle('prereq:auth', wrap(async (_e, provider) => {
-    const settings = store.getSettings();
+    const settings = store.getEngineSettings(provider);
     const s = provider ? { ...settings, provider } : settings;
     return createEngine(s).checkAuth();
   }));
@@ -421,7 +433,7 @@ function registerIpc(store) {
 
   // ---- clarify ----
   handle('book:clarify', wrap(async (_e, spec) => {
-    const engine = createEngine(store.getSettings(), { model: spec && spec.model });
+    const engine = createEngine(store.getEngineSettings(), { model: spec && spec.model });
     return new BookGenerator(engine).clarify(spec);
   }));
 
@@ -433,7 +445,7 @@ function registerIpc(store) {
   handle('book:generate', wrap(async (event, { spec, answers, jobId }) => {
     if (jobs.size > 0) throw new Error('A book is already being written — open it from the Library, or cancel it first.');
     ensureEditable(true);
-    const settings = store.getSettings();
+    const settings = store.getEngineSettings();
     const controller = new AbortController();
     jobs.set(jobId, controller);
     const sender = event.sender;
@@ -479,7 +491,7 @@ function registerIpc(store) {
   // ---- resume a paused / interrupted book ----
   handle('book:resume', wrap(async (event, { id, jobId }) => {
     ensureEditable(true);
-    const settings = store.getSettings();
+    const settings = store.getEngineSettings();
     const book = store.getBook(id);
     const controller = new AbortController();
     jobs.set(jobId, controller);
@@ -523,7 +535,7 @@ function registerIpc(store) {
   handle('book:rewriteChapter', wrap(async (event, { id, index, note, jobId }) => {
     ensureEditable(true);
     if (note != null && typeof note !== 'string') throw new Error('Rewrite instructions must be text.');
-    const settings = store.getSettings();
+    const settings = store.getEngineSettings();
     const book = store.getBook(id);
     const previous = chapterSnapshot(book, index);
     listChapterRevisions(book, index); // Refuse corrupt history before spending provider quota.
