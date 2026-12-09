@@ -2770,6 +2770,7 @@ function renderSettings() {
         h('input', { id: 's-smtp-user', value: sm.user || '', placeholder: 'you@gmail.com' })),
       h('label', { class: 'field' }, h('span', {}, 'SMTP password / app password'),
         h('input', { id: 's-smtp-pass', type: 'password', autocomplete: 'off' }))),
+    savedKeyNote(sm.passSet, 'mail password', { kindle: { smtp: { pass: null } } }),
   ] : [
     h('p', { class: 'hint', style: 'margin:2px 0 4px' },
       'On macOS, ChapterOne opens a Mail draft with the file attached. On Windows, it opens the folder so you can attach the file in your mail app or upload it to Send to Kindle. Use SMTP for automatic delivery on either platform.'),
@@ -2811,6 +2812,7 @@ function renderSettings() {
       h('label', { class: 'field' }, h('span', {}, 'Gemini API key (engine + images)'),
         h('input', { id: 's-img-key', type: 'password', autocomplete: 'off', placeholder: 'AIza…' })),
       h('label', { class: 'field' }, h('span', {}, 'Image model'), imgModelSel)),
+    savedKeyNote(imgs.geminiApiKeySet || s.geminiApiKeySet, 'Gemini API key', { images: { geminiApiKey: null }, geminiApiKey: null }),
     imageNote,
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-primary btn-sm', onClick: saveImages }, 'Save'),
@@ -2833,6 +2835,7 @@ function renderSettings() {
       h('label', { class: 'field' }, h('span', {}, 'ElevenLabs API key (audio-only)'),
         h('input', { id: 's-aud-key', type: 'password', autocomplete: 'off', placeholder: 'sk_…' })),
       h('label', { class: 'field' }, h('span', {}, 'Voice model'), audModelSel)),
+    savedKeyNote(aud.elevenApiKeySet, 'ElevenLabs API key', { audio: { elevenApiKey: null } }),
     voiceBox,
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-primary btn-sm', onClick: saveAudio }, 'Save'),
@@ -2903,8 +2906,31 @@ function clearAllDataModal() {
   }
 }
 
+/**
+ * Shown only while a key is saved. The saved value never reaches this window,
+ * so a blank field keeps it and this button is the way to clear it.
+ */
+function savedKeyNote(isSet, label, clearPatch) {
+  if (!isSet) return null;
+  return h('div', { class: 'saved-key-note' },
+    h('span', { class: 'hint' }, 'A key is saved. Leave the field blank to keep it, or type a new one to replace it.'),
+    h('button', { class: 'btn btn-ghost btn-sm remove-saved-key', type: 'button', onClick: async () => {
+      if (!(await confirmDialog('Remove saved key?', `The saved ${label} will be deleted from this computer.`, 'Remove'))) return;
+      await updateSettings(clearPatch);
+      toast('Saved key removed.', 'ok');
+      renderSettings();
+    } }, 'Remove saved key'));
+}
+/** Empty a key field after saving, and redraw if the saved state changed. */
+function afterKeySave(inputSel, wasSet, isSet) {
+  const input = $(inputSel);
+  if (input) input.value = '';
+  if (Boolean(wasSet) !== Boolean(isSet)) renderSettings();
+}
 async function saveImages() {
+  const wasSet = hasImageKey();
   await updateSettings({ images: { geminiApiKey: $('#s-img-key').value.trim(), model: $('#s-img-model').value } });
+  afterKeySave('#s-img-key', wasSet, hasImageKey());
   toast('Image settings saved.', 'ok');
 }
 async function verifyImages() {
@@ -2937,12 +2963,14 @@ function renderVoicePickers(box, voices) {
 }
 async function saveAudio() {
   const a = state.settings.audio || {};
+  const wasSet = a.elevenApiKeySet;
   await updateSettings({ audio: {
     elevenApiKey: $('#s-aud-key').value.trim(),
     model: $('#s-aud-model').value,
     voiceId: $('#s-aud-voice') ? $('#s-aud-voice').value : (a.voiceId || ''),
     voiceIdKids: $('#s-aud-voice-kids') ? $('#s-aud-voice-kids').value : (a.voiceIdKids || ''),
   } });
+  afterKeySave('#s-aud-key', wasSet, (state.settings.audio || {}).elevenApiKeySet);
   toast('Audio settings saved.', 'ok');
 }
 async function loadVoices() {
@@ -3092,6 +3120,7 @@ async function testAuth() {
 async function saveKindle() {
   // The delivery method is persisted the moment it's toggled; here we save the
   // text fields, reading SMTP inputs only when they're rendered (SMTP mode).
+  const wasSet = ((state.settings.kindle || {}).smtp || {}).passSet;
   const kindle = {
     toAddress: $('#s-k-to').value.trim(),
     preferredFormat: $('#s-k-format').value,
@@ -3107,6 +3136,7 @@ async function saveKindle() {
     };
   }
   await updateSettings({ kindle });
+  if ($('#s-smtp-pass')) afterKeySave('#s-smtp-pass', wasSet, ((state.settings.kindle || {}).smtp || {}).passSet);
   toast('Settings saved.', 'ok');
 }
 async function verifyKindle() {

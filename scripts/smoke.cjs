@@ -120,6 +120,7 @@ require(path.join(root, 'src/main/main.js'));
   ]) await assert.rejects(untrusted.webContents.executeJavaScript(source), /Untrusted IPC/);
   untrusted.destroy();
   await checkCustomProviders(js, win);
+  await require('./saved-key-checks.cjs')(win, root, temp);
   await require('./ui-checks.cjs')(win, result.id, () => { providerReady = true; }, () => {
     const { Store } = require(path.join(root, 'src/main/store'));
     const fixtureStore = new Store(temp);
