@@ -88,6 +88,8 @@ Books and exports are not encrypted. Credentials use Electron safeStorage (macOS
 
 Each chapter can retain up to 20 previous prose revisions in its book JSON. Manual edits, successful AI rewrites and restores preserve the prose being replaced; no-op or failed changes add no version. Restoring changes prose only, preserving current titles, summaries, outline and artwork. Previous or removed text therefore remains locally available while retained, and history is unencrypted like the manuscript. Exports omit revision history. Deleting the book or clearing app data removes app-managed history but not independent backups or exported copies.
 
+Debug output: when the `CHAPTERONE_DEBUG` environment variable is set, the main process prints every renderer console message to its standard output with a `[renderer]` prefix. The renderer does not log settings, keys or manuscript text today, so none appear. Keep it that way when adding renderer logging, leave the variable unset in normal use, and review the output before sharing it.
+
 ## Testing and packaging
 
 `npm run verify` checks source syntax, unit regressions and the complete locked dependency audit. `scripts/smoke.cjs` uses isolated temporary data and a scripted provider while exercising the real app, preload, IPC, renderer and six export formats. It validates 6×9 PDF dimensions, rasterization and untrusted IPC rejection. `--app-root=<path to app.asar>` repeats those checks against packaged code.
