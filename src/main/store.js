@@ -176,6 +176,23 @@ class Store {
     return this.defaultSettings();
   }
 
+  /**
+   * Settings for the window. Saved keys and passwords are never included: each
+   * is replaced by '' and gets a presence flag next to it (`geminiApiKeySet`,
+   * `images.geminiApiKeySet`, `audio.elevenApiKeySet`, `kindle.smtp.passSet`).
+   */
+  redactSettings(settings) {
+    const out = structuredClone(settings);
+    for (const keys of SECRET_PATHS) {
+      const isSet = typeof getPath(out, keys) === 'string' && !!getPath(out, keys);
+      setPath(out, keys, '');
+      setPath(out, [...keys.slice(0, -1), `${keys[keys.length - 1]}Set`], isSet);
+    }
+    return out;
+  }
+
+  getRendererSettings() { return this.redactSettings(this.getSettings()); }
+
   saveSettings(partial) {
     const previous = this.getSettings();
     const storedCustom = this._storedCustomProviders();

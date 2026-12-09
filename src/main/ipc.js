@@ -157,8 +157,9 @@ function registerIpc(store) {
   };
 
   // ---- settings & meta ----
-  handle('settings:get', wrap(async () => store.getSettings()));
-  handle('settings:save', wrap(async (_e, partial) => store.saveSettings(partial)));
+  // The window gets presence flags instead of saved keys and passwords; the main process reads the real values from the store.
+  handle('settings:get', wrap(async () => store.getRendererSettings()));
+  handle('settings:save', wrap(async (_e, partial) => store.redactSettings(store.saveSettings(partial))));
   // Danger zone: erase every local artifact (books, images, audio, exports, keys).
   handle('data:clear', wrap(async () => {
     ensureIdle();
