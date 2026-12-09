@@ -55,6 +55,7 @@ const { isTrustedSender } = require('./security');
 const { audioCachePath } = require('./book/audioCache');
 const { loginCommand } = require('./cli/loginCommand');
 const { OpenAICompatAdapter } = require('./cli/openaiCompatAdapter');
+const { makeScrubber } = require('./textMask');
 
 function registerIpc(store) {
   /** Active generation jobs: jobId -> AbortController */
@@ -97,7 +98,8 @@ function registerIpc(store) {
       if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender.');
       return { ok: true, data: await fn(event, ...args) };
     } catch (err) {
-      return { ok: false, error: err.message || String(err) };
+      // Whatever failed, saved credentials are masked before the message reaches the window.
+      return { ok: false, error: makeScrubber(store.savedSecretValues()).wholeMessage(err.message || String(err)) };
     }
   };
 

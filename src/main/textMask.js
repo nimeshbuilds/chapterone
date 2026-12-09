@@ -2,6 +2,7 @@
 
 const REDACTED = '[redacted]';
 const MIN_PREFIX = 8;
+const DETAIL_LIMIT = 200;
 // Values shorter than this are masked as whole tokens, in provider text only.
 const SHORT_BELOW = 8;
 
@@ -72,4 +73,22 @@ function makeScrubber(secrets) {
   return scrub;
 }
 
-module.exports = { makeScrubber, REDACTED, MIN_PREFIX, SHORT_BELOW };
+/**
+ * The provider's own error text, ready to show: the full raw body is masked
+ * first, then parsed (`pick` reads the message out of the JSON), masked again,
+ * whitespace-normalized, and only then shortened. When the body is not JSON,
+ * `rawFallback` uses the masked body itself as the text.
+ */
+function providerDetail(body, scrub, { pick, rawFallback = false, limit = DETAIL_LIMIT } = {}) {
+  const masked = scrub.wholeMessage(body == null ? '' : body);
+  let detail = '';
+  let parsed;
+  let isJson = true;
+  try { parsed = JSON.parse(masked); } catch (_) { isJson = false; }
+  if (isJson) detail = pick ? pick(parsed) : '';
+  else if (rawFallback) detail = masked;
+  detail = scrub(String(detail == null ? '' : detail)).replace(/\s+/g, ' ').trim();
+  return scrub.limit(detail, limit);
+}
+
+module.exports = { makeScrubber, providerDetail, REDACTED, MIN_PREFIX, SHORT_BELOW, DETAIL_LIMIT };

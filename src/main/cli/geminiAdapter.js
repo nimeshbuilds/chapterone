@@ -3,6 +3,7 @@
 const https = require('https');
 const { requestBuffer } = require('../http');
 const { enforceMinWords } = require('./spawn');
+const { makeScrubber, providerDetail } = require('../textMask');
 
 const DEFAULT_GEMINI_MODEL = require('./models').MODEL_PRESETS.gemini.default;
 const HOST = 'generativelanguage.googleapis.com';
@@ -21,6 +22,7 @@ class GeminiAdapter {
     this.label = 'Gemini API';
     this.model = config.model || DEFAULT_GEMINI_MODEL;
     this.apiKey = (config.apiKey || '').trim();
+    this._scrub = makeScrubber([this.apiKey]);
   }
 
   /** No CLI to install — "found" means an API key is present. */
@@ -44,7 +46,7 @@ class GeminiAdapter {
     const { status, buffer } = await requestBuffer({ host: HOST, path: '/v1beta/models?pageSize=1000',
       method: 'GET', headers: { 'x-goog-api-key': this.apiKey },
     }, { timeoutMs: 15000 });
-    if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8'), this.model));
+    if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8'), this.model, this._scrub));
     const json = JSON.parse(buffer.toString('utf8'));
     return (json.models || []).map((m) => String(m.name || '').replace(/^models\//, ''));
   }
@@ -93,7 +95,7 @@ class GeminiAdapter {
         if (res.statusCode !== 200) {
           let errBody = '';
           res.on('data', (c) => { errBody += c; });
-          res.on('end', () => reject(new Error(describeError(res.statusCode, errBody, this.model))));
+          res.on('end', () => reject(new Error(describeError(res.statusCode, errBody, this.model, this._scrub))));
           return;
         }
         res.setEncoding('utf8');
@@ -129,9 +131,8 @@ class GeminiAdapter {
 }
 
 /** Turn an HTTP error from the Gemini API into a clear, actionable message. */
-function describeError(status, rawBody, model) {
-  let msg = '';
-  try { msg = (JSON.parse(rawBody).error || {}).message || ''; } catch (_) { msg = (rawBody || '').slice(0, 200); }
+function describeError(status, rawBody, model, scrub = makeScrubber([])) {
+  const msg = providerDetail(rawBody, scrub, { pick: (j) => (j && j.error && j.error.message) || '', rawFallback: true });
   if (status === 400 && /API[_ ]?key not valid|API_KEY_INVALID/i.test(msg)) return 'Gemini API key is invalid — check it in Settings.';
   if (status === 400 && /not found|not supported|is not found for API version/i.test(msg)) return `The model "${model}" isn't available on this Gemini API key — pick another Gemini model in Settings.`;
   if (status === 401 || status === 403) return 'Gemini API key was rejected (401/403) — check the key in Settings.';

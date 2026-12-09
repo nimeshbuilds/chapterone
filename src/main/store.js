@@ -266,6 +266,15 @@ class Store {
     this._writeJsonAtomic(this.settingsPath, encoded);
   }
 
+  /** Saved built-in credentials (decrypted), for masking text before it leaves the main process. */
+  savedSecretValues() {
+    try {
+      const settings = this.getSettings();
+      return SECRET_PATHS.map((keys) => keys.reduce((v, k) => v && v[k], settings))
+        .filter((v) => typeof v === 'string' && v);
+    } catch (_) { return []; }
+  }
+
   _secrets(settings, encrypt) {
     const result = structuredClone(settings);
     for (const keys of SECRET_PATHS) {

@@ -1,6 +1,7 @@
 'use strict';
 
 const { requestBuffer } = require('../http');
+const { makeScrubber, providerDetail } = require('../textMask');
 
 /**
  * Google "Nano Banana" image generation via the Gemini API.
@@ -42,9 +43,8 @@ async function postJson(path, apiKey, body, signal) {
 }
 
 /** Turn an API error body into a friendly message. */
-function describeError(status, bodyText) {
-  let msg = '';
-  try { msg = JSON.parse(bodyText).error?.message || ''; } catch (_) { msg = (bodyText || '').slice(0, 200); }
+function describeError(status, bodyText, apiKey) {
+  const msg = providerDetail(bodyText, makeScrubber([apiKey]), { pick: (j) => (j && j.error && j.error.message) || '', rawFallback: true });
   if (status === 400) return `Nano Banana rejected the request (400): ${msg || 'bad request'}`;
   if (status === 401 || status === 403) return `Your Gemini API key was rejected (${status}). Check the key in Settings → AI Illustrations.${msg ? ` ${msg}` : ''}`;
   if (status === 404) return `That image model isn't available on your key (404). Pick a different model in Settings → AI Illustrations (try “Nano Banana 2 — recommended”).${msg ? ` ${msg}` : ''}`;
@@ -93,7 +93,7 @@ async function generateImage(opts = {}) {
   };
 
   const { status, body: text } = await postJson(`/${API_VERSION}/models/${encodeURIComponent(model)}:generateContent`, apiKey, body, opts.signal);
-  if (status !== 200) throw new Error(describeError(status, text));
+  if (status !== 200) throw new Error(describeError(status, text, apiKey));
 
   let json;
   try { json = JSON.parse(text); } catch (_) { throw new Error('Nano Banana returned an unreadable response.'); }
@@ -110,7 +110,7 @@ async function verifyKey(apiKey, model) {
     path: `/${API_VERSION}/models/${encodeURIComponent(model || DEFAULT_IMAGE_MODEL)}`,
     method: 'GET', headers: { 'x-goog-api-key': apiKey.trim() },
   }, { timeoutMs: 30000 });
-  if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8')));
+  if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8'), apiKey));
   return { ok: true };
 }
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const { requestBuffer } = require('../http');
+const { makeScrubber, providerDetail } = require('../textMask');
 
 /**
  * ElevenLabs text-to-speech for the optional audiobook feature.
@@ -46,9 +47,9 @@ async function httpPostAudio(path, apiKey, body, signal) {
   }, { body: payload, signal, timeoutMs: 180000 });
 }
 
-function describeError(status, bodyText) {
-  let msg = '';
-  try { msg = JSON.parse(bodyText).detail?.message || JSON.parse(bodyText).detail || ''; } catch (_) { msg = (bodyText || '').slice(0, 200); }
+function describeError(status, bodyText, apiKey) {
+  const msg = providerDetail(bodyText, makeScrubber([apiKey]), {
+    pick: (j) => (j && j.detail && j.detail.message) || (j && j.detail) || '', rawFallback: true });
   if (status === 401) return 'Your ElevenLabs API key was rejected (401). Check it in Settings → Audiobook.';
   if (status === 429) return 'ElevenLabs rate/quota limit hit (429). You may be out of characters for the month.';
   return `ElevenLabs error ${status}: ${msg || 'unknown'}`;
@@ -58,7 +59,7 @@ function describeError(status, bodyText) {
 async function listVoices(apiKey, signal) {
   if (!apiKey || !apiKey.trim()) throw new Error('No ElevenLabs API key set. Add one in Settings → Audiobook.');
   const { status, body } = await httpGet('/v1/voices', apiKey.trim(), signal);
-  if (status !== 200) throw new Error(describeError(status, body));
+  if (status !== 200) throw new Error(describeError(status, body, apiKey));
   let json;
   try { json = JSON.parse(body); } catch (_) { throw new Error('ElevenLabs returned an unreadable voice list.'); }
   return (json.voices || []).map((v) => ({
@@ -119,7 +120,7 @@ async function tts(opts = {}) {
       { text: chunks[i], model_id: modelId, voice_settings: voiceSettings },
       opts.signal
     );
-    if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8')));
+    if (status !== 200) throw new Error(describeError(status, buffer.toString('utf8'), apiKey));
     parts.push(buffer);
     onProgress({ done: i + 1, total: chunks.length });
   }
@@ -178,8 +179,8 @@ async function cloneVoice(opts = {}) {
   const { status, body: text } = await httpPostRaw('/v1/voices/add', apiKey, body, `multipart/form-data; boundary=${boundary}`, opts.signal);
   if (status !== 200) {
     // 403 here usually means the plan doesn't include voice cloning.
-    if (status === 403) throw new Error('Voice cloning needs an ElevenLabs paid plan (Starter or above). ' + describeError(status, text));
-    throw new Error(describeError(status, text));
+    if (status === 403) throw new Error('Voice cloning needs an ElevenLabs paid plan (Starter or above). ' + describeError(status, text, apiKey));
+    throw new Error(describeError(status, text, apiKey));
   }
   let json;
   try { json = JSON.parse(text); } catch (_) { throw new Error('ElevenLabs returned an unreadable response to the clone request.'); }

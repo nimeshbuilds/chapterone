@@ -5,7 +5,7 @@ const http = require('http');
 const https = require('https');
 const net = require('net');
 const { enforceMinWords } = require('./spawn');
-const { makeScrubber } = require('../textMask');
+const { makeScrubber, providerDetail } = require('../textMask');
 const {
   LIMITS, validateBaseUrl, validateHeaderName, validateHeaderValue, secretValuesOf,
 } = require('./customValidation');
@@ -42,23 +42,14 @@ function loopbackLookup(hostname, options, callback) {
   });
 }
 
-const DETAIL_LIMIT = 200;
-
-/**
- * The provider's own error text: masked on the full raw body, then parsed,
- * masked again (short values too, as whole tokens), whitespace-normalized,
- * and only then shortened. The app's own words around it are not masked.
- */
+/** The provider's own error text (see providerDetail): masked before it is normalized or shortened. */
 function errorDetail(body, scrub = makeScrubber([])) {
-  const masked = scrub.wholeMessage(body);
-  let detail = '';
-  try {
-    const j = JSON.parse(masked);
-    const e = j && j.error;
-    detail = typeof e === 'string' ? e : (e && e.message) || (j && j.message) || '';
-  } catch (_) { detail = ''; }
-  detail = scrub(String(detail)).replace(/\s+/g, ' ').trim();
-  return scrub.limit(detail, DETAIL_LIMIT);
+  return providerDetail(body, scrub, {
+    pick: (j) => {
+      const e = j && j.error;
+      return typeof e === 'string' ? e : (e && e.message) || (j && j.message) || '';
+    },
+  });
 }
 
 function describeHttpError(label, status, body, scrub) {
