@@ -269,3 +269,27 @@ test('legacy illustration opt-in still allows cover artwork', async () => {
   assert.equal(requests, 1);
   assert.ok(book.coverHtml);
 });
+
+test('a paused book explains a sign-in failure for the provider that was writing', async () => {
+  const cases = [
+    [{ id: 'claude', label: 'Claude Code CLI' }, /^Claude Code CLI is not signed in/],
+    [{ id: 'gemini', label: 'Gemini API' }, /^The Gemini API key was rejected/],
+    [{ id: 'custom:123e4567-e89b-42d3-a456-426614174000', label: 'Lab gateway' }, /^Lab gateway rejected the API key or headers/],
+  ];
+  for (const [identity, expected] of cases) {
+    const engine = new FakeEngine();
+    Object.assign(engine, identity);
+    engine.complete = async (prompt) => {
+      if (/market-ready book/.test(prompt)) {
+        return JSON.stringify({ title: 'T', author: 'A', premise: 'p', styleGuide: 's', chapters: [{ number: 1, title: 'One', summary: 's', beats: [] }] });
+      }
+      if (/WRITE CHAPTER/.test(prompt)) throw new Error('Unauthorized (HTTP 401)');
+      return '{}';
+    };
+    let last = null;
+    await assert.rejects(new BookGenerator(engine).generate({ request: 'x' }, {}, { onChapter: (b) => { last = b; } }), /Unauthorized/);
+    assert.strictEqual(last.pausedReason.kind, 'auth');
+    assert.match(last.pausedReason.detail, expected);
+    if (identity.id !== 'claude') assert.doesNotMatch(last.pausedReason.detail, /CLI/);
+  }
+});
