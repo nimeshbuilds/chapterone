@@ -54,6 +54,16 @@ function allowedSettings(update, shape, dropped, prefix = '') {
   return out;
 }
 
+const getPath = (obj, keys) => keys.reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+function deletePath(obj, keys) {
+  const parent = keys.slice(0, -1).reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+  if (parent && typeof parent === 'object') delete parent[keys[keys.length - 1]];
+}
+function setPath(obj, keys, value) {
+  const parent = keys.slice(0, -1).reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+  if (parent && typeof parent === 'object') parent[keys[keys.length - 1]] = value;
+}
+
 /**
  * Tiny JSON-file persistence for settings and the book library.
  * Avoids native/ESM dependencies so it works everywhere Electron does.
@@ -180,13 +190,27 @@ class Store {
       && !storedCustom.some((p) => p.id === update.provider)) {
       throw new Error('That custom provider no longer exists. Choose a provider in Settings.');
     }
+    // Saved keys and passwords: a blank or missing value keeps the saved one, a
+    // non-empty string replaces it, and an explicit null clears it.
+    const cleared = [];
+    let keysChanged = false;
+    for (const keys of SECRET_PATHS) {
+      const value = getPath(update, keys);
+      if (value === undefined) continue;
+      if (value === null) { cleared.push(keys); deletePath(update, keys); if (getPath(previous, keys)) keysChanged = true; }
+      else if (typeof value !== 'string' || !value.trim()) deletePath(update, keys);
+      else if (value !== getPath(previous, keys)) keysChanged = true;
+    }
     const merged = deepMerge(previous, update);
+    for (const keys of cleared) setPath(merged, keys, '');
     // The automatic fallback chain only ever holds built-in providers.
     if (Array.isArray(merged.chain)) merged.chain = merged.chain.filter((id) => PROVIDER_IDS.includes(id));
     const encoded = this._secrets(merged, true);
     // Back up decoded, validated settings: never copy a corrupt primary over a
     // good fallback, and never retain a legacy plaintext credential backup.
-    const backup = this._secrets(previous, true);
+    // When a saved key or password is replaced or removed, the backup is written
+    // to match, so the old value does not stay in it.
+    const backup = keysChanged ? structuredClone(encoded) : this._secrets(previous, true);
     if (storedCustom.length) {
       encoded.customProviders = storedCustom;
       backup.customProviders = storedCustom;
