@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Add custom OpenAI-compatible providers (#28). In Settings → Custom providers, add one or more endpoints with a name, a base URL up to `/v1`, an API key, a model ID and optional headers, then select one in the engine picker. Requests go to `{base URL}/chat/completions` with streaming. Test connection reads `{base URL}/models` or sends a fixed one-token request. Keys and header values are stored encrypted and are not shown again. A custom provider writes on its own, without falling back to the built-in engines, and has no web research. Saving, editing or deleting a provider updates the settings backup to match, so replaced or removed keys and header values do not stay in it. Built-in providers are unchanged.
+- Keep saved keys out of the settings window. The Gemini key, ElevenLabs key and mail password are no longer sent to the window or prefilled in their fields; the window gets a saved/not saved flag for each. Leave a field blank to keep the saved key, type a new one to replace it, or use the new **Remove saved key** button. Saving a key without OS secure storage now fails instead of storing it unencrypted, and settings saves ignore unknown names.
+- Mask saved keys in Gemini, image, audio and other provider error messages, including paused-book errors, using one shared routine. Keys under eight characters are masked only as whole words. The paused-book message now names the provider that failed.
 
 ## [0.3.0] — 2026-09-23
 

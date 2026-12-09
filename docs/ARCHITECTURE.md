@@ -80,7 +80,7 @@ The directory is Electron's `app.getPath('userData')`; the development package n
 - `images/<id>/`: generated/downloaded image files and rasterized artwork.
 - `audio/<id>/`: content-addressed chapter MP3s.
 - `exports/`: temporary/default book and audio exports.
-- `settings.json`, `settings.json.bak`: preferences and encrypted credential values. Main-process memory and the settings UI receive decrypted values.
+- `settings.json`, `settings.json.bak`: preferences and encrypted credential values. Only main-process memory receives decrypted values; the settings UI gets empty strings plus `geminiApiKeySet`, `images.geminiApiKeySet`, `audio.elevenApiKeySet` and `kindle.smtp.passSet` flags. A blank or missing key on save keeps the stored value, `null` clears it.
 - `customProviders` in the same settings files: custom OpenAI-compatible providers. The API key and header values are encrypted, and only the main process reads them. The window gets a redacted list through `custom:list`; `custom:save`, `custom:delete` and `custom:test` (provider id only) are the only ways to change or use them, and `settings:save` ignores the key.
 - Chromium local storage: reader preferences, playback positions and device selections.
 
