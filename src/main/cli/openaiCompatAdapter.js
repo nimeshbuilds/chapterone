@@ -46,10 +46,11 @@ const DETAIL_LIMIT = 200;
 
 /**
  * The provider's own error text: masked on the full raw body, then parsed,
- * masked again, whitespace-normalized, and only then shortened.
+ * masked again (short values too, as whole tokens), whitespace-normalized,
+ * and only then shortened. The app's own words around it are not masked.
  */
 function errorDetail(body, scrub = makeScrubber([])) {
-  const masked = scrub(body);
+  const masked = scrub.wholeMessage(body);
   let detail = '';
   try {
     const j = JSON.parse(masked);
