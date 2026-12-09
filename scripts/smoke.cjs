@@ -6,13 +6,31 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert/strict');
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, safeStorage } = require('electron');
 const rootArg = process.argv.find((a) => a.startsWith('--app-root='));
 const root = rootArg ? path.resolve(rootArg.slice('--app-root='.length)) : path.join(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'chapterone-smoke-'));
 app.setPath('userData', temp);
 app.setName('ChapterOne Smoke');
 app.disableHardwareAcceleration();
+
+// Test-only credential codec. Headless Linux has no OS keyring, so the real
+// safeStorage refuses to save keys. This replaces it for this smoke process
+// only; application code never references it and has no switch to enable it.
+function installSmokeSafeStorage() {
+  if (process.platform !== 'linux') return false;
+  const tag = 'smoke-codec:';
+  safeStorage.isEncryptionAvailable = () => true;
+  safeStorage.getSelectedStorageBackend = () => 'smoke_test_codec';
+  safeStorage.encryptString = (text) => Buffer.from(tag + Buffer.from(String(text), 'utf8').toString('hex'));
+  safeStorage.decryptString = (buffer) => {
+    const text = buffer.toString();
+    if (!text.startsWith(tag)) throw new Error('Not a smoke-test value');
+    return Buffer.from(text.slice(tag.length), 'hex').toString('utf8');
+  };
+  return true;
+}
+const smokeCodec = installSmokeSafeStorage();
 
 const cli = require(path.join(root, 'src/main/cli'));
 let providerReady = false;
@@ -96,8 +114,12 @@ require(path.join(root, 'src/main/main.js'));
     `window.api.getChapterRevisions(${JSON.stringify(result.id)},0)`,
     `window.api.getChapterRevision(${JSON.stringify(result.id)},0,'00000000-0000-0000-0000-000000000000')`,
     `window.api.restoreChapterRevision(${JSON.stringify(result.id)},0,'00000000-0000-0000-0000-000000000000')`,
+    'window.api.listCustomProviders()',
+    `window.api.saveCustomProvider({name:'x',baseUrl:'https://a.example/v1',model:'m'})`,
+    `window.api.testCustomProvider('custom:00000000-0000-4000-8000-000000000000')`,
   ]) await assert.rejects(untrusted.webContents.executeJavaScript(source), /Untrusted IPC/);
   untrusted.destroy();
+  await checkCustomProviders(js, win);
   await require('./ui-checks.cjs')(win, result.id, () => { providerReady = true; }, () => {
     const { Store } = require(path.join(root, 'src/main/store'));
     const fixtureStore = new Store(temp);
@@ -127,8 +149,78 @@ require(path.join(root, 'src/main/main.js'));
   fs.mkdirSync(artifacts, { recursive: true });
   fs.writeFileSync(path.join(artifacts, `smoke-${process.platform}-${process.arch}.png`), (await win.webContents.capturePage()).toPNG());
   assert.deepEqual(errors, [], 'Renderer should not report errors');
-  console.log(`Electron smoke passed: ${process.platform}/${process.arch}; UI, IPC, generation, revision persistence/restore/cancellation/guards, manuscript checks, six exports, PDF dimensions, rasterization.`);
+  console.log(`Electron smoke passed: ${process.platform}/${process.arch}; UI, IPC, generation, revision persistence/restore/cancellation/guards, manuscript checks, custom providers, six exports, PDF dimensions, rasterization.`);
 })().then(() => finish(0), (error) => { console.error(error); finish(1, error.message); });
+
+/** Custom provider round trip through the real preload, IPC, store and UI. */
+async function checkCustomProviders(js, win) {
+  const key = 'sk-smoke-custom-key-9091';
+  const headerValue = 'smoke-header-value-9092';
+  const secret = /sk-smoke-custom-key|smoke-header-value|9091|9092/;
+  const disclosure = /Prompts and manuscript excerpts are sent to the endpoint you configure\./;
+  const waitFor = async (source) => {
+    for (let n = 0; n < 150; n++) { if (await js(source)) return; await new Promise((r) => setTimeout(r, 40)); }
+    throw new Error(`Custom provider UI did not reach expected state: ${source}`);
+  };
+  const reload = async () => {
+    await new Promise((resolve) => { win.webContents.once('did-finish-load', resolve); win.webContents.reload(); });
+    await waitFor('!!document.querySelector(".library-view")');
+  };
+  const rawSettings = () => ['settings.json', 'settings.json.bak'].map((f) => path.join(temp, f))
+    .filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  for (const name of ['listCustomProviders', 'saveCustomProvider', 'deleteCustomProvider', 'testCustomProvider']) {
+    assert.equal(await js(`typeof window.api.${name}`), 'function', `${name} must be exposed by the preload`);
+  }
+  const saved = await js(`window.api.saveCustomProvider(${JSON.stringify({ name: 'Smoke endpoint', baseUrl: 'http://127.0.0.1:9/v1',
+    model: 'smoke-model', apiKey: key, headers: [{ name: 'X-Smoke', value: headerValue }] })})`);
+  assert.match(saved.id, /^custom:[0-9a-f-]{36}$/);
+  assert.equal(saved.hasKey, true);
+  await assert.rejects(js(`window.api.saveCustomProvider({name:'x',baseUrl:'http://example.com/v1',model:'m'})`), /https/);
+  await assert.rejects(js(`window.api.saveCustomProvider({name:'x',baseUrl:'https://a.example/v1',model:'m',headers:[{name:'Proxy-Authorization',value:'v'}]})`), /managed by ChapterOne/);
+  await js(`window.api.saveSettings({ provider: ${JSON.stringify(saved.id)}, customProviders: [] })`);
+  const settings = await js('window.api.getSettings()');
+  assert.equal(settings.provider, saved.id);
+  assert.equal('customProviders' in settings, false);
+  assert.equal((await js('window.api.listCustomProviders()')).length, 1);
+  const { Store } = require(path.join(root, 'src/main/store'));
+  const decoded = new Store(temp, { secretStorage: safeStorage }).getCustomProvider(saved.id);
+  assert.equal(decoded.apiKey, key);
+  assert.equal(decoded.headers[0].value, headerValue);
+
+  await reload();
+  await js('document.querySelector(\'[data-view="settings"]\').click()');
+  await waitFor('!!document.querySelector(".custom-providers-card [data-custom-id]")');
+  assert.match(await js('document.querySelector(".custom-providers-card").textContent'), disclosure);
+  assert.match(await js('document.querySelector("#provider-pill").textContent'), /Smoke endpoint/);
+  assert.match(await js('document.querySelector("#engine-bar").textContent'), disclosure);
+  await js('[...document.querySelectorAll(".custom-providers-card button")].find(b => b.textContent === "Test connection").click()');
+  await waitFor('document.querySelector(".custom-test-result").textContent.length > 0 && document.querySelector(".custom-test-result").textContent !== "Testing…"');
+  await js('[...document.querySelectorAll(".custom-providers-card button")].find(b => b.textContent === "Edit").click()');
+  await waitFor('!!document.querySelector("#cp-key")');
+  assert.match(await js('document.querySelector(".custom-form").textContent'), disclosure);
+  assert.equal(await js('document.querySelector("#cp-key").value'), '');
+  assert.equal(await js('document.querySelector(".ch-value").value'), '');
+  assert.equal(await js('document.querySelector(".ch-name").value'), 'X-Smoke');
+  await js('(() => { const i = document.querySelector("#cp-name"); i.value = "Smoke endpoint renamed"; })()');
+  await js('document.querySelector("#cp-save").click()');
+  await waitFor('!!document.querySelector(".custom-providers-card [data-custom-id]") && document.querySelector(".custom-providers-card").textContent.includes("Smoke endpoint renamed")');
+  const kept = new Store(temp, { secretStorage: safeStorage }).getCustomProvider(saved.id);
+  assert.equal(kept.apiKey, key);
+  assert.equal(kept.headers[0].value, headerValue);
+  const domState = await js('document.documentElement.outerHTML + JSON.stringify([...document.querySelectorAll("input")].map(i => i.value))');
+  assert.doesNotMatch(domState, secret);
+  assert.doesNotMatch(rawSettings(), secret);
+  assert.doesNotMatch(JSON.stringify(await js('window.api.getSettings()')), secret);
+
+  await js('[...document.querySelectorAll(".custom-providers-card button")].find(b => b.textContent === "Delete").click()');
+  await waitFor('!!document.querySelector("dialog[open]")');
+  await js('[...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Delete provider").click()');
+  await waitFor('!document.querySelector(".custom-providers-card [data-custom-id]")');
+  assert.deepEqual(await js('window.api.listCustomProviders()'), []);
+  assert.equal((await js('window.api.getSettings()')).provider, 'claude');
+  await reload();
+  console.log(`Custom provider smoke passed: real preload round trip, redaction in DOM/settings/files, disclosure text, delete${smokeCodec ? ' (test-only credential codec)' : ''}.`);
+}
 
 function deferred() {
   let resolve;

@@ -1,11 +1,15 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { classifyBook } = require('./book/classify');
-const { MODEL_PRESETS } = require('./cli/models');
+const { MODEL_PRESETS, PROVIDER_IDS } = require('./cli/models');
+const { isCustomId, normalizeCustomProvider, redactCustomProvider } = require('./cli/customValidation');
 const { DEFAULT_IMAGE_MODEL } = require('./book/nanoBanana');
 const revisions = require('./book/revisions');
+
+const MAX_CUSTOM_PROVIDERS = 50;
 
 const SECRET_PATHS = [
   ['geminiApiKey'], ['images', 'geminiApiKey'], ['audio', 'elevenApiKey'],
@@ -108,8 +112,10 @@ class Store {
     let failure;
     for (const p of [this.settingsPath, this.settingsPath + '.bak']) {
       try {
-        const raw = fs.readFileSync(p, 'utf8');
-        const s = deepMerge(this.defaultSettings(), this._secrets(JSON.parse(raw), false));
+        const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+        // Custom providers stay in the main process; see getCustomProvider().
+        if (raw && typeof raw === 'object') delete raw.customProviders;
+        const s = deepMerge(this.defaultSettings(), this._secrets(raw, false));
         // Stock photos retired (a small CC pool, rarely relevant for book scenes).
         // Fall back to the always-relevant, free AI vector art instead.
         if (s.imageMode === 'stock') s.imageMode = 'ai';
@@ -123,13 +129,141 @@ class Store {
 
   saveSettings(partial) {
     const previous = this.getSettings();
-    const merged = deepMerge(previous, partial || {});
+    const storedCustom = this._storedCustomProviders();
+    const update = partial && typeof partial === 'object' && !Array.isArray(partial) ? { ...partial } : {};
+    // Custom providers are only written through saveCustomProvider().
+    delete update.customProviders;
+    if (typeof update.provider === 'string' && update.provider.startsWith('custom:')
+      && !storedCustom.some((p) => p.id === update.provider)) {
+      throw new Error('That custom provider no longer exists. Choose a provider in Settings.');
+    }
+    const merged = deepMerge(previous, update);
+    // The automatic fallback chain only ever holds built-in providers.
+    if (Array.isArray(merged.chain)) merged.chain = merged.chain.filter((id) => PROVIDER_IDS.includes(id));
     const encoded = this._secrets(merged, true);
     // Back up decoded, validated settings: never copy a corrupt primary over a
     // good fallback, and never retain a legacy plaintext credential backup.
-    this._writeJsonAtomic(this.settingsPath + '.bak', this._secrets(previous, true));
+    const backup = this._secrets(previous, true);
+    if (storedCustom.length) {
+      encoded.customProviders = storedCustom;
+      backup.customProviders = storedCustom;
+    }
+    this._writeJsonAtomic(this.settingsPath + '.bak', backup);
     this._writeJsonAtomic(this.settingsPath, encoded);
     return merged;
+  }
+
+  /**
+   * Settings plus the decrypted custom provider (the selected one, or
+   * `providerId`), for building engines inside the main process.
+   */
+  getEngineSettings(providerId) {
+    const settings = this.getSettings();
+    const target = providerId || settings.provider;
+    if (isCustomId(target)) {
+      const provider = this.getCustomProvider(target);
+      settings.customProviders = provider ? [provider] : [];
+    }
+    return settings;
+  }
+
+  // ---- custom OpenAI-compatible providers ----
+
+  /** Stored (encrypted) custom providers from the first readable settings file. */
+  _storedCustomProviders() {
+    for (const p of [this.settingsPath, this.settingsPath + '.bak']) {
+      let raw;
+      try { raw = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { continue; }
+      const list = raw && Array.isArray(raw.customProviders) ? raw.customProviders : [];
+      return list.filter((x) => x && isCustomId(x.id));
+    }
+    return [];
+  }
+
+  /** Custom provider secrets are never written without OS-backed encryption. */
+  _customCodec() {
+    const codec = this.secretStorage;
+    if (!codec || !codec.isEncryptionAvailable()
+      || codec.getSelectedStorageBackend?.() === 'basic_text') {
+      throw new Error('Secure credential storage is unavailable. Unlock the OS credential store before saving a custom provider.');
+    }
+    return codec;
+  }
+
+  _encryptCustom(provider) {
+    const codec = this._customCodec();
+    const enc = (v) => (v ? { encrypted: codec.encryptString(v).toString('base64') } : '');
+    return { ...provider, apiKey: enc(provider.apiKey),
+      headers: provider.headers.map((hd) => ({ name: hd.name, value: enc(hd.value) })) };
+  }
+
+  _decryptCustom(stored) {
+    const dec = (v) => {
+      if (v && typeof v === 'object' && v.encrypted) {
+        if (!this.secretStorage?.isEncryptionAvailable()) throw new Error('Unlock the OS credential store to read saved keys.');
+        return this.secretStorage.decryptString(Buffer.from(v.encrypted, 'base64'));
+      }
+      return typeof v === 'string' ? v : '';
+    };
+    return { id: stored.id, name: String(stored.name || ''), baseUrl: String(stored.baseUrl || ''),
+      model: String(stored.model || ''), apiKey: dec(stored.apiKey),
+      headers: (Array.isArray(stored.headers) ? stored.headers : [])
+        .filter((hd) => hd && typeof hd.name === 'string')
+        .map((hd) => ({ name: hd.name, value: dec(hd.value) })) };
+  }
+
+  /** Redacted list for the renderer: no API key or header values. */
+  listCustomProviders() {
+    return this._storedCustomProviders().map(redactCustomProvider);
+  }
+
+  /** Decrypted provider for use inside the main process only. */
+  getCustomProvider(id) {
+    if (!isCustomId(id)) return null;
+    const stored = this._storedCustomProviders().find((p) => p.id === id);
+    return stored ? this._decryptCustom(stored) : null;
+  }
+
+  /** Validate, encrypt and save a provider; returns the redacted view. */
+  saveCustomProvider(input) {
+    const stored = this._storedCustomProviders();
+    const id = input && typeof input === 'object' ? input.id : null;
+    const existingStored = id ? stored.find((p) => p.id === id) : null;
+    const existing = existingStored ? this._decryptCustom(existingStored) : null;
+    const provider = normalizeCustomProvider(input, existing, () => 'custom:' + crypto.randomUUID());
+    const encoded = this._encryptCustom(provider);
+    const next = existingStored ? stored.map((p) => (p.id === provider.id ? encoded : p)) : [...stored, encoded];
+    if (next.length > MAX_CUSTOM_PROVIDERS) throw new Error(`Up to ${MAX_CUSTOM_PROVIDERS} custom providers can be saved.`);
+    // Saving or editing also writes settings.json.bak to match settings.json,
+    // so a replaced key or header value does not stay in the backup.
+    this._writeCustomProviders(next, {}, { replaceBackup: true });
+    return redactCustomProvider(provider);
+  }
+
+  deleteCustomProvider(id) {
+    if (!isCustomId(id)) throw new Error('Invalid provider id.');
+    const stored = this._storedCustomProviders();
+    const next = stored.filter((p) => p.id !== id);
+    if (next.length === stored.length) return { deleted: false };
+    const settings = this.getSettings();
+    const patch = settings.provider === id
+      ? { provider: (settings.chain || []).find((p) => PROVIDER_IDS.includes(p)) || 'claude' }
+      : {};
+    // settings.json.bak is rewritten with the post-delete settings too, so a
+    // later fallback read of the backup cannot bring the provider back.
+    this._writeCustomProviders(next, patch, { replaceBackup: true });
+    return { deleted: true };
+  }
+
+  _writeCustomProviders(list, patch = {}, { replaceBackup = false } = {}) {
+    const previous = this.getSettings();
+    const storedCustom = this._storedCustomProviders();
+    const encoded = this._secrets(deepMerge(previous, patch), true);
+    if (list.length) encoded.customProviders = list;
+    const backup = replaceBackup ? structuredClone(encoded) : this._secrets(previous, true);
+    if (!replaceBackup && storedCustom.length) backup.customProviders = storedCustom;
+    this._writeJsonAtomic(this.settingsPath + '.bak', backup);
+    this._writeJsonAtomic(this.settingsPath, encoded);
   }
 
   _secrets(settings, encrypt) {
