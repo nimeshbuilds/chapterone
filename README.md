@@ -27,7 +27,7 @@ and edits it chapter by chapter, optionally illustrates and narrates it, and
 hands you a manuscript you can **read in the app**, **listen to as an audiobook**,
 **export to EPUB/PDF**, or **send straight to your Kindle**.
 
-ChapterOne has no backend or separate account. It invokes **Claude Code**, **Codex**, or **Grok** on your computer, or calls **Gemini's REST API** with your API key. Prompts, manuscript excerpts, and continuity notes are sent to your chosen providers, including fallback engines you enable. Provider terms, privacy policies, and usage limits apply.
+ChapterOne has no backend or separate account. It invokes **Claude Code**, **Codex**, or **Grok** on your computer, or calls **Gemini's REST API** with your API key, or a **custom OpenAI-compatible endpoint** you configure. Prompts, manuscript excerpts, and continuity notes are sent to your chosen providers, including fallback engines you enable. Provider terms, privacy policies, and usage limits apply.
 
 ## ⬇️ Download
 
@@ -56,6 +56,7 @@ Older macOS releases, Windows 7/8, and 32-bit processors are unsupported. This f
 - 📖 **Writes complete books** — fiction, non-fiction, or **kids' books**, from a vague idea. A planner outlines it, a research-grounded writer drafts each chapter, and an editor pass revises the draft.
 - 🧒 **Kids' mode** — age bands (1–2 … 17–18) automatically drive vocabulary, length, reading level, safety, font size, and illustration density. Add custom characters named after real people, and **upload a photo per character** so Nano Banana draws the art to resemble them.
 - 🔀 **Four engines + automatic fallback** — **Claude Code, Codex, Gemini, and Grok**, each with its own model; Gemini uses API billing. Build an ordered chain so writing continues on the next engine if one hits a quota mid-book — and a transient network blip is **retried** rather than failing the book.
+- 🔌 **Custom OpenAI-compatible providers** — connect any service with an OpenAI-compatible chat completions API, hosted or running on your computer: enter a base URL up to `/v1`, an API key, a model ID and optional headers. Save several and switch between them from the engine picker. Test connection checks the endpoint without sending manuscript text. A custom provider writes on its own (outside the fallback chain) and does not do web research.
 - ⚡ **One-click model presets** — **Fast / Pro / Default** buttons select curated models for your engines. See the [current model catalog](docs/MODELS.md) for presets and availability notes. Custom model IDs are preserved; use the explicit model check when you want to validate one.
 - 🔎 **Research-grounded** — uses each provider’s web tools (Claude WebSearch/WebFetch, Codex web search, Gemini Google Search, Grok bounded web search on the author-study step) to ground real facts, names, and dates. The adapters restrict tools where the CLI supports it; see the security policy for the limits of third-party CLI configuration.
 - 🎨 **AI illustrations** — bespoke **HTML/CSS + inline-SVG scene illustrations** of each chapter, designed by your engine and rendered to PNG (uses your writing provider’s quota), or photorealistic art via **Nano Banana** (your own Gemini image key, with optional per-character reference photos).
@@ -111,7 +112,7 @@ src/
     preload.js              the only renderer↔main bridge (window.api)
     ipc.js                  all IPC handlers (settings, generate, audio, export, kindle)
     store.js                JSON persistence (settings + library + images/audio/exports)
-    cli/                    Claude/Codex/Grok CLI adapters, Gemini REST, chain, auth, spawn
+    cli/                    Claude/Codex/Grok CLI adapters, Gemini REST, OpenAI-compatible REST, chain, auth, spawn
     book/                   prompts, generator pipeline, typography, images, AI art
     export/                 EPUB3, PDF, DOCX, HTML, Markdown, art rasterization
     kindle/                 Send-to-Kindle (Mail hand-off + SMTP)

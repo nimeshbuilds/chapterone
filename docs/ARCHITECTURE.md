@@ -18,11 +18,13 @@ Third-party CLIs remain separate installed applications with their own account s
 | `main/preload.js` | Typed-by-convention bridge, variadic invocation, subscriptions and error envelopes |
 | `main/security.js` | Trusted document identity, external URL checks, isolated offline sessions |
 | `main/ipc.js` | Privileged app operations, job ownership, outline gate, author tools, delivery |
-| `main/store.js` | Atomic JSON writes, validated book IDs, settings recovery, secret migration, library summaries and deletion |
+| `main/store.js` | Atomic JSON writes, validated book IDs, settings recovery, secret migration, encrypted custom providers with a redacted list, library summaries and deletion |
 | `main/util.js` | Portable export filenames, including Windows reserved names |
 | `main/http.js` | Bounded HTTPS bodies, deadlines, cancellation, truncated-response errors |
 | `main/cli/models.js` | Provider metadata, model options, presets and environment scrub lists |
-| `main/cli/index.js` | Adapter construction, fallback order, prerequisite detection, model verification and npm installation |
+| `main/cli/index.js` | Adapter construction, fallback order, single-adapter custom providers, prerequisite detection, model verification and npm installation |
+| `main/cli/customValidation.js` | Custom provider rules: base URL (https, or http for loopback only), header names/values and limits, ids, redacted view |
+| `main/cli/openaiCompatAdapter.js` | OpenAI-compatible `/chat/completions` client: SSE and JSON, bearer key or user `Authorization`, size/time limits, no redirects, loopback-only http, test connection, masked errors |
 | `main/cli/spawn.js` | Shell-free process execution, stdin, streaming, deadlines, process-tree cancellation and Windows npm shim resolution |
 | `main/cli/envPath.js` | Finder/login-shell PATH recovery; Windows npm and per-user executable locations |
 | `main/cli/loginCommand.js` | Quoting and validation for explicit terminal login commands |
@@ -62,7 +64,7 @@ Third-party CLIs remain separate installed applications with their own account s
 ## Writing and recovery
 
 1. Optional clarification makes a single call to the selected provider.
-2. Generation constructs a fallback chain, studies the requested category, then requests a JSON outline.
+2. Generation constructs a fallback chain, studies the requested category, then requests a JSON outline. When a custom OpenAI-compatible provider is selected, the chain holds only that provider: it retries transient failures on the same endpoint and never switches to a built-in provider.
 3. The outline creates a book ID and is persisted before writing. Optional review pauses at an IPC-controlled gate.
 4. A cover is attempted. Each chapter is drafted, optionally edited, saved, then optionally illustrated. The previous chapter's compact recap supplies continuity.
 5. Every completed chapter is a checkpoint. Failures after the outline persist a paused draft. Startup reconciles interrupted jobs. Resume starts at the next saved chapter.
@@ -79,6 +81,7 @@ The directory is Electron's `app.getPath('userData')`; the development package n
 - `audio/<id>/`: content-addressed chapter MP3s.
 - `exports/`: temporary/default book and audio exports.
 - `settings.json`, `settings.json.bak`: preferences and encrypted credential values. Main-process memory and the settings UI receive decrypted values.
+- `customProviders` in the same settings files: custom OpenAI-compatible providers. The API key and header values are encrypted, and only the main process reads them. The window gets a redacted list through `custom:list`; `custom:save`, `custom:delete` and `custom:test` (provider id only) are the only ways to change or use them, and `settings:save` ignores the key.
 - Chromium local storage: reader preferences, playback positions and device selections.
 
 Books and exports are not encrypted. Credentials use Electron safeStorage (macOS Keychain / Windows DPAPI), so copying settings to another OS account is not a credential migration method. Removing a book deletes its book-specific images/audio; independent exported copies remain. Clear all data removes app-managed library artifacts, settings, backups and reader preferences, but not external exports, provider-side data, CLI credentials or OS backups.

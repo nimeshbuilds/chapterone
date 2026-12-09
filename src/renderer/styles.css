@@ -944,3 +944,18 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 3px color-mix(in s
   .revision-text { max-height: 28vh; }
   .revision-modal, .readiness-modal { width: 94vw; padding: 20px; }
 }
+
+/* Custom OpenAI-compatible providers */
+.custom-provider-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
+.custom-provider { border: 1px solid var(--hairline); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.custom-provider.in-use { border-color: rgba(192,138,46,.55); }
+.custom-provider-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.custom-provider-meta { overflow-wrap: anywhere; margin-top: 2px; }
+.custom-disclosure { color: var(--text); font-weight: 500; margin-bottom: 8px; }
+.custom-test-result { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.custom-test-result.ok { color: var(--ok); }
+.custom-test-result.bad, .custom-form-error { color: var(--danger); }
+.custom-header-rows { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.custom-header-row { display: flex; gap: 8px; align-items: center; }
+.custom-header-row input { flex: 1; min-width: 0; }
+.custom-engine-note { display: block; margin-top: 8px; max-width: 640px; }
