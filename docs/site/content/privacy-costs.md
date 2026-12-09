@@ -34,7 +34,7 @@ The **Use subscription** setting strips known API-key environment variables from
 
 ## How credentials are stored
 
-Saved Gemini keys, ElevenLabs keys, and SMTP passwords use Electron's OS-backed credential encryption: macOS Keychain or Windows DPAPI. They are decrypted in the running app and Settings UI when needed.
+Saved Gemini keys, ElevenLabs keys, and SMTP passwords use Electron's OS-backed credential encryption: macOS Keychain or Windows DPAPI. Only the main process decrypts them; the Settings screen never receives a saved key or password, only whether one is saved. Leave a key field blank to keep the saved key, type a new one to replace it, or choose **Remove saved key**.
 
 Books, character photos, audio, revisions, and exports are ordinary **unencrypted local files**. Protect your OS account and use device encryption if your manuscript needs that protection. Copying encrypted settings to another account is not a way to transfer usable credentials.
 

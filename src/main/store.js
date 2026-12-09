@@ -16,13 +16,73 @@ const SECRET_PATHS = [
   ['kindle', 'smtp', 'pass'],
 ];
 
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Names (never values) safe to print: short, printable, and few. */
+function printableNames(names) {
+  const shown = names.slice(0, 20).map((n) => String(n).replace(/[^A-Za-z0-9_.:-]/g, '?').slice(0, 60));
+  return shown.join(', ') + (names.length > shown.length ? `, and ${names.length - shown.length} more` : '');
+}
+
+/**
+ * Keep only the settings keys the app defines. `shape` is the default
+ * settings (plus legacy keys); a key outside it is dropped and its path is
+ * added to `dropped`. Presence flags such as `audio.elevenApiKeySet` and
+ * `customProviders` are removed without being reported.
+ */
+function allowedSettings(update, shape, dropped, prefix = '') {
+  const out = {};
+  for (const key of Object.keys(update)) {
+    const known = Object.prototype.hasOwnProperty.call(shape, key);
+    const isFlag = key.endsWith('Set') && Object.prototype.hasOwnProperty.call(shape, key.slice(0, -3));
+    if (!known) {
+      if (isFlag || (prefix === '' && key === 'customProviders')) continue;
+      dropped.push(prefix + key);
+      continue;
+    }
+    const value = update[key];
+    if (isPlainObject(shape[key])) {
+      if (isPlainObject(value)) out[key] = allowedSettings(value, shape[key], dropped, `${prefix}${key}.`);
+      else dropped.push(prefix + key);
+    } else if (isPlainObject(value) || Array.isArray(value) !== Array.isArray(shape[key])) {
+      if (value === null) out[key] = value; // an explicit null is allowed on any leaf
+      else dropped.push(prefix + key);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Where a saved mail password is used: host, port, TLS mode and username, read
+ * the same way the mail transport reads them.
+ */
+function smtpDestination(smtp) {
+  const s = isPlainObject(smtp) ? smtp : {};
+  const port = Number(s.port) || 587;
+  return JSON.stringify([String(s.host == null ? '' : s.host).toLowerCase(), port,
+    s.secure != null ? !!s.secure : port === 465, String(s.user == null ? '' : s.user)]);
+}
+
+const getPath = (obj, keys) => keys.reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+function deletePath(obj, keys) {
+  const parent = keys.slice(0, -1).reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+  if (parent && typeof parent === 'object') delete parent[keys[keys.length - 1]];
+}
+function setPath(obj, keys, value) {
+  const parent = keys.slice(0, -1).reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
+  if (parent && typeof parent === 'object') parent[keys[keys.length - 1]] = value;
+}
+
 /**
  * Tiny JSON-file persistence for settings and the book library.
  * Avoids native/ESM dependencies so it works everywhere Electron does.
  */
 class Store {
-  constructor(baseDir, { secretStorage } = {}) {
+  constructor(baseDir, { secretStorage, logger } = {}) {
     this.secretStorage = secretStorage;
+    this.logger = logger || console;
     this.baseDir = baseDir;
     this.booksDir = path.join(baseDir, 'books');
     this.exportsDir = path.join(baseDir, 'exports');
@@ -127,23 +187,67 @@ class Store {
     return this.defaultSettings();
   }
 
+  /**
+   * Settings for the window. Saved keys and passwords are never included: each
+   * is replaced by '' and gets a presence flag next to it (`geminiApiKeySet`,
+   * `images.geminiApiKeySet`, `audio.elevenApiKeySet`, `kindle.smtp.passSet`).
+   */
+  redactSettings(settings) {
+    const out = structuredClone(settings);
+    for (const keys of SECRET_PATHS) {
+      const isSet = typeof getPath(out, keys) === 'string' && !!getPath(out, keys);
+      setPath(out, keys, '');
+      setPath(out, [...keys.slice(0, -1), `${keys[keys.length - 1]}Set`], isSet);
+    }
+    return out;
+  }
+
+  getRendererSettings() { return this.redactSettings(this.getSettings()); }
+
   saveSettings(partial) {
     const previous = this.getSettings();
     const storedCustom = this._storedCustomProviders();
-    const update = partial && typeof partial === 'object' && !Array.isArray(partial) ? { ...partial } : {};
-    // Custom providers are only written through saveCustomProvider().
-    delete update.customProviders;
+    // Only settings keys the app defines are accepted; anything else is ignored,
+    // and only the names of ignored keys are logged. Custom providers are only
+    // written through saveCustomProvider().
+    const dropped = [];
+    const update = isPlainObject(partial)
+      ? allowedSettings(partial, { ...this.defaultSettings(), geminiApiKey: '' }, dropped) : {};
+    if (dropped.length) this.logger.warn(`[settings] ignored unknown setting keys: ${printableNames(dropped)}`);
     if (typeof update.provider === 'string' && update.provider.startsWith('custom:')
       && !storedCustom.some((p) => p.id === update.provider)) {
       throw new Error('That custom provider no longer exists. Choose a provider in Settings.');
     }
+    // Saved keys and passwords: a blank, missing or undefined value keeps the
+    // saved one, a non-empty string replaces it, and an explicit null clears it.
+    const cleared = [];
+    let keysChanged = false;
+    for (const keys of SECRET_PATHS) {
+      const value = getPath(update, keys);
+      if (value === undefined) { deletePath(update, keys); continue; }
+      if (value === null) { cleared.push(keys); deletePath(update, keys); if (getPath(previous, keys)) keysChanged = true; }
+      else if (typeof value !== 'string' || !value.trim()) deletePath(update, keys);
+      else if (value !== getPath(previous, keys)) keysChanged = true;
+    }
     const merged = deepMerge(previous, update);
+    for (const keys of cleared) setPath(merged, keys, '');
+    // A saved mail password belongs to the server and account it was saved for:
+    // changing the host, port, TLS mode or username without typing a new
+    // password removes it, so it is never sent to a different server.
+    const pass = ['kindle', 'smtp', 'pass'];
+    if (getPath(merged, pass) && typeof getPath(update, pass) !== 'string'
+      && smtpDestination(getPath(previous, ['kindle', 'smtp'])) !== smtpDestination(getPath(merged, ['kindle', 'smtp']))) {
+      setPath(merged, pass, '');
+      keysChanged = true;
+    }
     // The automatic fallback chain only ever holds built-in providers.
     if (Array.isArray(merged.chain)) merged.chain = merged.chain.filter((id) => PROVIDER_IDS.includes(id));
     const encoded = this._secrets(merged, true);
     // Back up decoded, validated settings: never copy a corrupt primary over a
     // good fallback, and never retain a legacy plaintext credential backup.
-    const backup = this._secrets(previous, true);
+    // When a saved key or password is replaced or removed, the backup is written
+    // to match, so the old value does not stay in it.
+    const backup = keysChanged ? structuredClone(encoded) : this._secrets(previous, true);
     if (storedCustom.length) {
       encoded.customProviders = storedCustom;
       backup.customProviders = storedCustom;
@@ -266,6 +370,15 @@ class Store {
     this._writeJsonAtomic(this.settingsPath, encoded);
   }
 
+  /** Saved built-in credentials (decrypted), for masking text before it leaves the main process. */
+  savedSecretValues() {
+    try {
+      const settings = this.getSettings();
+      return SECRET_PATHS.map((keys) => keys.reduce((v, k) => v && v[k], settings))
+        .filter((v) => typeof v === 'string' && v);
+    } catch (_) { return []; }
+  }
+
   _secrets(settings, encrypt) {
     const result = structuredClone(settings);
     for (const keys of SECRET_PATHS) {
@@ -276,8 +389,9 @@ class Store {
       if (!encrypt && typeof value === 'object' && value.encrypted) {
         if (!this.secretStorage?.isEncryptionAvailable()) throw new Error('Unlock the OS credential store to read saved keys.');
         parent[key] = this.secretStorage.decryptString(Buffer.from(value.encrypted, 'base64'));
-      } else if (encrypt && typeof value === 'string' && this.secretStorage) {
-        if (!this.secretStorage.isEncryptionAvailable()
+      } else if (encrypt && typeof value === 'string') {
+        // Never fall back to plaintext: without secure storage, saving a key fails.
+        if (!this.secretStorage || !this.secretStorage.isEncryptionAvailable()
           || this.secretStorage.getSelectedStorageBackend?.() === 'basic_text') {
           throw new Error('Secure credential storage is unavailable. Unlock the OS credential store before saving keys.');
         }

@@ -35,12 +35,26 @@ function shouldFallback(kind) {
   return kind !== 'cancelled';
 }
 
-/** Human-friendly explanation + suggested action. */
-function describe(kind) {
+/**
+ * Human-friendly explanation + suggested action. `provider` ({ id, label })
+ * is the engine that was writing, so the advice fits it: a CLI sign-in, a
+ * Gemini API key, or a custom endpoint's key and headers.
+ */
+function describe(kind, provider) {
+  const id = provider && provider.id ? String(provider.id) : '';
+  const label = (provider && provider.label) || '';
+  const isCustom = id.startsWith('custom:');
+  const isGemini = id === 'gemini';
   switch (kind) {
     case 'subscription':
+      if (isCustom || isGemini) {
+        return `${isCustom ? (label || 'The custom endpoint') : 'The Gemini API'} reports that this key has no credit or quota left. Your book is saved — check the account behind the key, then hit Continue.`;
+      }
       return 'Your AI subscription appears to be out of credit or inactive. Your book is saved — reactivate your plan and hit Continue.';
     case 'auth':
+      if (isCustom) return `${label || 'The custom endpoint'} rejected the API key or headers. Your book is saved — check them in Settings → Custom providers, then hit Continue.`;
+      if (isGemini) return 'The Gemini API key was rejected. Your book is saved — check the key in Settings, then hit Continue.';
+      if (id) return `${label || 'The CLI'} is not signed in (or the session expired). Sign back into your subscription, then hit Continue.`;
       return 'The CLI is not signed in (or the session expired). Sign back into your subscription, then hit Continue.';
     case 'rate_limit':
       return 'The provider is rate-limiting requests right now. Your progress is saved — wait a moment and hit Continue.';

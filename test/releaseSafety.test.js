@@ -20,7 +20,10 @@ function temp(t) {
 }
 
 test('clearing data removes the previous credential backup and interrupted writes', (t) => {
-  const s = new Store(temp(t));
+  const codec = { isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(v.split('').reverse().join('')),
+    decryptString: (b) => b.toString().split('').reverse().join('') };
+  const s = new Store(temp(t), { secretStorage: codec });
   s.saveSettings({ audio: { elevenApiKey: 'fake-old-secret' } });
   s.saveSettings({ authorName: 'Someone' });
   fs.writeFileSync(s.settingsPath + '.123.tmp', 'fake-old-secret');
@@ -68,9 +71,11 @@ test('OS credential codec encrypts current and backup secrets and migrates legac
     encryptString: (s) => Buffer.from(s.split('').reverse().join('')),
     decryptString: (b) => b.toString().split('').reverse().join('') };
   const dir = temp(t);
-  const old = new Store(dir);
-  old.saveSettings({ images: { geminiApiKey: 'fake-google-secret' }, kindle: { smtp: { pass: 'fake-mail-secret' } } });
-  old.saveSettings({ audio: { elevenApiKey: 'fake-audio-secret' } });
+  // Legacy files from before secrets were encrypted: plaintext in both copies.
+  const legacy = JSON.stringify({ images: { geminiApiKey: 'fake-google-secret' }, kindle: { smtp: { pass: 'fake-mail-secret' } },
+    audio: { elevenApiKey: 'fake-audio-secret' } });
+  fs.writeFileSync(path.join(dir, 'settings.json'), legacy);
+  fs.writeFileSync(path.join(dir, 'settings.json.bak'), legacy);
   const s = new Store(dir, { secretStorage: codec });
   s.migrateSecrets();
   assert.equal(s.getSettings().images.geminiApiKey, 'fake-google-secret');

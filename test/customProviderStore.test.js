@@ -262,8 +262,8 @@ test('plain saves of custom providers still work and both settings files match',
   assert.equal(s.getCustomProvider(b.id).apiKey, 'sk-custom-store-key-0007');
   assert.equal(fs.readFileSync(s.settingsPath + '.bak', 'utf8'), fs.readFileSync(s.settingsPath, 'utf8'));
   for (const raw of rawFiles(s)) assert.doesNotMatch(raw, /sk-custom-store-key|team-header-value/);
-  const settings = s.saveSettings({ theme: 'dark' });
-  assert.equal(settings.theme, 'dark');
+  const settings = s.saveSettings({ authorName: 'Someone' });
+  assert.equal(settings.authorName, 'Someone');
   assert.deepEqual(s.listCustomProviders().map((p) => p.name), ['A', 'B']);
   assert.deepEqual(s.deleteCustomProvider(a.id), { deleted: true });
   assert.deepEqual(s.listCustomProviders().map((p) => p.name), ['B']);

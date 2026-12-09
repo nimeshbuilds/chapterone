@@ -597,10 +597,17 @@ class BookGenerator {
     return book;
   }
 
+  /** { id, label } of the engine that is writing right now, if it has them. */
+  _activeProvider() {
+    const e = this.engine;
+    const active = (e && e.active) || e;
+    return active && active.id ? { id: active.id, label: active.label || '' } : null;
+  }
+
   _markPaused(book, message) {
     const kind = classifyError(message);
     book.status = 'paused';
-    book.pausedReason = { kind, message, resumable: isResumable(kind), detail: describe(kind), at: new Date().toISOString() };
+    book.pausedReason = { kind, message, resumable: isResumable(kind), detail: describe(kind, this._activeProvider()), at: new Date().toISOString() };
     book.updatedAt = new Date().toISOString();
   }
 

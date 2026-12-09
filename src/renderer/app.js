@@ -536,7 +536,7 @@ function chainBuilder() {
 
 /** No images / AI vector art / Nano Banana segmented control. */
 function hasImageKey() {
-  return !!(state.settings.images && state.settings.images.geminiApiKey && state.settings.images.geminiApiKey.trim());
+  return !!(state.settings.images && state.settings.images.geminiApiKeySet);
 }
 function imageModeControl() {
   let mode = state.settings.imageMode || 'off';
@@ -656,7 +656,7 @@ function openAuthModal(provider) {
   // Gemini API key, so route the user to the key instead of opening a Terminal.
   if (provider === 'gemini') {
     const s = state.settings || {};
-    const hasKey = !!((s.images && s.images.geminiApiKey) || s.geminiApiKey);
+    const hasKey = !!((s.images && s.images.geminiApiKeySet) || s.geminiApiKeySet);
     const overlay = h('dialog', { class: 'modal-overlay', onClick: (e) => { if (e.target === overlay) closeModal(overlay); } },
       h('div', { class: 'modal', style: 'max-width:480px' },
         h('h2', { style: 'margin:0 0 6px' }, 'Connect Gemini'),
@@ -1740,7 +1740,7 @@ async function renderReader(id) {
 
   // --- audiobook player (ElevenLabs): per-chapter, on-demand, voice-swappable ---
   const audioCfg = (state.settings && state.settings.audio) || {};
-  const audioReady = !!(audioCfg.elevenApiKey && (audioCfg.voiceId || audioCfg.voiceIdKids));
+  const audioReady = !!(audioCfg.elevenApiKeySet && (audioCfg.voiceId || audioCfg.voiceIdKids));
   const bookVoiceDefault = (content.isKids && audioCfg.voiceIdKids) ? audioCfg.voiceIdKids : audioCfg.voiceId;
   let selectedVoice = bookVoiceDefault || '';
 
@@ -1818,7 +1818,7 @@ async function renderReader(id) {
 
   async function playChapterAudio(force) {
     const a = state.settings && state.settings.audio;
-    if (!a || !a.elevenApiKey) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
+    if (!a || !a.elevenApiKeySet) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
     const voice = selectedVoice || (content.isKids && a.voiceIdKids ? a.voiceIdKids : a.voiceId);
     if (!voice) { toast('Pick a narration voice.', 'bad'); return; }
     const ci = curChapterIndex();
@@ -1855,7 +1855,7 @@ async function renderReader(id) {
     if (ci < 0) { toast('Open a chapter first.', 'bad'); return; }
     try {
       const voice = audioVoice();
-      if (!voice || !state.settings.audio?.elevenApiKey) { toast('Choose a narrator and save an ElevenLabs key in Settings first.', 'bad'); return; }
+      if (!voice || !state.settings.audio?.elevenApiKeySet) { toast('Choose a narrator and save an ElevenLabs key in Settings first.', 'bad'); return; }
       const status = await api.audiobookStatus(id, voice);
       if (!status.chapters.some(ch => ch.index === ci && ch.cached)) {
         if (!await confirmDialog('Narrate this chapter before exporting?', 'There is no saved narration for this text, voice, and model. Creating the MP3 sends this chapter to ElevenLabs and uses your paid quota. Cancelling the later Save dialog will not refund generation.', 'Narrate & export')) return;
@@ -1886,7 +1886,7 @@ async function renderReader(id) {
   // reported instead of silently failing the whole run.
   async function generateFullAudiobook() {
     const a = state.settings && state.settings.audio;
-    if (!a || !a.elevenApiKey) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
+    if (!a || !a.elevenApiKeySet) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
     const voice = audioVoice();
     if (!voice) { toast('Pick a narration voice first.', 'bad'); return; }
     if (!chapters.length) { toast('This book has no chapters yet.', 'bad'); return; }
@@ -1934,7 +1934,7 @@ async function renderReader(id) {
   // remembering the place. Narrates any not-yet-cached chapter on the fly.
   async function playWholeBook(fromStart) {
     const a = state.settings && state.settings.audio;
-    if (!a || !a.elevenApiKey) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
+    if (!a || !a.elevenApiKeySet) { toast('Add your ElevenLabs key and pick a voice in Settings → Audiobook.', 'bad'); return go('settings'); }
     if (!audioVoice()) { toast('Pick a narration voice first.', 'bad'); return; }
     if (!chapters.length) { toast('This book has no chapters yet.', 'bad'); return; }
     const saved = fromStart ? null : loadAbPos();
@@ -2707,6 +2707,9 @@ function customProvidersCard() {
       h('p', { class: 'hint custom-disclosure' }, CUSTOM_DISCLOSURE),
       h('div', { class: 'row' }, field('Name', nameIn), field('Model ID', modelIn)),
       field('Base URL (up to /v1)', urlIn),
+      existing && (existing.hasKey || existing.headers.some((hd) => hd.hasValue))
+        ? h('p', { class: 'hint', style: 'margin:-8px 0 14px' }, 'Saved key and header values stay with this address. If you change the scheme, host or port, enter them again.')
+        : null,
       field('API key (sent as a Bearer token unless you add an Authorization header)', keyIn),
       h('span', { class: 'mini-label' }, 'Optional headers'),
       rows,
@@ -2769,7 +2772,10 @@ function renderSettings() {
       h('label', { class: 'field' }, h('span', {}, 'SMTP username'),
         h('input', { id: 's-smtp-user', value: sm.user || '', placeholder: 'you@gmail.com' })),
       h('label', { class: 'field' }, h('span', {}, 'SMTP password / app password'),
-        h('input', { id: 's-smtp-pass', value: sm.pass || '', type: 'password' }))),
+        h('input', { id: 's-smtp-pass', type: 'password', autocomplete: 'off' }))),
+    savedKeyNote(sm.passSet, 'mail password', { kindle: { smtp: { pass: null } } }),
+    sm.passSet ? h('p', { class: 'hint', style: 'margin:-8px 0 14px' },
+      'Changing the host, port or username removes the saved password; enter it again with the new details.') : null,
   ] : [
     h('p', { class: 'hint', style: 'margin:2px 0 4px' },
       'On macOS, ChapterOne opens a Mail draft with the file attached. On Windows, it opens the folder so you can attach the file in your mail app or upload it to Send to Kindle. Use SMTP for automatic delivery on either platform.'),
@@ -2809,8 +2815,9 @@ function renderSettings() {
       'Your Gemini API key powers two optional features: Nano Banana illustrations, and the Gemini writing engine (Gemini runs through the API in this app and is billed separately from CLI subscriptions). One key from aistudio.google.com/apikey covers both. Stored locally on this computer.'),
     h('div', { class: 'row' },
       h('label', { class: 'field' }, h('span', {}, 'Gemini API key (engine + images)'),
-        h('input', { id: 's-img-key', type: 'password', value: imgs.geminiApiKey || '', placeholder: 'AIza…' })),
+        h('input', { id: 's-img-key', type: 'password', autocomplete: 'off', placeholder: 'AIza…' })),
       h('label', { class: 'field' }, h('span', {}, 'Image model'), imgModelSel)),
+    savedKeyNote(imgs.geminiApiKeySet || s.geminiApiKeySet, 'Gemini API key', { images: { geminiApiKey: null }, geminiApiKey: null }),
     imageNote,
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-primary btn-sm', onClick: saveImages }, 'Save'),
@@ -2824,15 +2831,16 @@ function renderSettings() {
     audModelSel.append(h('option', { value: aud.model, selected: true }, `Saved: ${aud.model}`));
   }
   const voiceBox = h('div', { id: 'voice-pickers', class: 'voice-pickers' },
-    h('span', { class: 'hint' }, aud.elevenApiKey ? 'Click “Load voices” to choose your narrators.' : 'Add your ElevenLabs key, Save, then load voices.'));
+    h('span', { class: 'hint' }, aud.elevenApiKeySet ? 'Click “Load voices” to choose your narrators.' : 'Add your ElevenLabs key, Save, then load voices.'));
   const audioCard = h('div', { class: 'card' },
     h('p', { class: 'section-title' }, 'Audiobook · ElevenLabs'),
     h('p', { class: 'hint', style: 'margin-bottom:14px' },
       'Optional. Listen to any book narrated by a top-tier AI voice. Uses your ElevenLabs API key — audio only, stored locally on this computer, separate from your CLI/text subscription and the image key. Get a key at elevenlabs.io. ElevenLabs bills per character; ChapterOne narrates a chapter only when you press 🎧 Listen, and caches it.'),
     h('div', { class: 'row' },
       h('label', { class: 'field' }, h('span', {}, 'ElevenLabs API key (audio-only)'),
-        h('input', { id: 's-aud-key', type: 'password', value: aud.elevenApiKey || '', placeholder: 'sk_…' })),
+        h('input', { id: 's-aud-key', type: 'password', autocomplete: 'off', placeholder: 'sk_…' })),
       h('label', { class: 'field' }, h('span', {}, 'Voice model'), audModelSel)),
+    savedKeyNote(aud.elevenApiKeySet, 'ElevenLabs API key', { audio: { elevenApiKey: null } }),
     voiceBox,
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-primary btn-sm', onClick: saveAudio }, 'Save'),
@@ -2903,8 +2911,31 @@ function clearAllDataModal() {
   }
 }
 
+/**
+ * Shown only while a key is saved. The saved value never reaches this window,
+ * so a blank field keeps it and this button is the way to clear it.
+ */
+function savedKeyNote(isSet, label, clearPatch) {
+  if (!isSet) return null;
+  return h('div', { class: 'saved-key-note' },
+    h('span', { class: 'hint' }, 'A key is saved. Leave the field blank to keep it, or type a new one to replace it.'),
+    h('button', { class: 'btn btn-ghost btn-sm remove-saved-key', type: 'button', onClick: async () => {
+      if (!(await confirmDialog('Remove saved key?', `The saved ${label} will be deleted from this computer.`, 'Remove'))) return;
+      await updateSettings(clearPatch);
+      toast('Saved key removed.', 'ok');
+      renderSettings();
+    } }, 'Remove saved key'));
+}
+/** Empty a key field after saving, and redraw if the saved state changed. */
+function afterKeySave(inputSel, wasSet, isSet) {
+  const input = $(inputSel);
+  if (input) input.value = '';
+  if (Boolean(wasSet) !== Boolean(isSet)) renderSettings();
+}
 async function saveImages() {
+  const wasSet = hasImageKey();
   await updateSettings({ images: { geminiApiKey: $('#s-img-key').value.trim(), model: $('#s-img-model').value } });
+  afterKeySave('#s-img-key', wasSet, hasImageKey());
   toast('Image settings saved.', 'ok');
 }
 async function verifyImages() {
@@ -2937,17 +2968,19 @@ function renderVoicePickers(box, voices) {
 }
 async function saveAudio() {
   const a = state.settings.audio || {};
+  const wasSet = a.elevenApiKeySet;
   await updateSettings({ audio: {
     elevenApiKey: $('#s-aud-key').value.trim(),
     model: $('#s-aud-model').value,
     voiceId: $('#s-aud-voice') ? $('#s-aud-voice').value : (a.voiceId || ''),
     voiceIdKids: $('#s-aud-voice-kids') ? $('#s-aud-voice-kids').value : (a.voiceIdKids || ''),
   } });
+  afterKeySave('#s-aud-key', wasSet, (state.settings.audio || {}).elevenApiKeySet);
   toast('Audio settings saved.', 'ok');
 }
 async function loadVoices() {
   await updateSettings({ audio: { elevenApiKey: $('#s-aud-key').value.trim(), model: $('#s-aud-model').value } });
-  if (!(state.settings.audio && state.settings.audio.elevenApiKey)) { toast('Enter your ElevenLabs key first.', 'bad'); return; }
+  if (!(state.settings.audio && state.settings.audio.elevenApiKeySet)) { toast('Enter your ElevenLabs key first.', 'bad'); return; }
   const box = $('#voice-pickers');
   box.innerHTML = ''; box.append(h('span', { class: 'hint' }, 'Loading voices…'));
   try {
@@ -2958,7 +2991,7 @@ async function loadVoices() {
 }
 async function verifyAudio() {
   await saveAudio();
-  if (!(state.settings.audio && state.settings.audio.elevenApiKey)) { toast('Enter your ElevenLabs key first.', 'bad'); return; }
+  if (!(state.settings.audio && state.settings.audio.elevenApiKeySet)) { toast('Enter your ElevenLabs key first.', 'bad'); return; }
   toast('Testing ElevenLabs key…');
   try { const r = await api.verifyAudio(); toast(`✅ Connected — ${r.count} voices available.`, 'ok'); }
   catch (err) { toast(`Key test failed: ${err.message}`, 'bad'); }
@@ -3037,7 +3070,7 @@ function cloneVoiceUI() {
   createBtn.addEventListener('click', async () => {
     const name = nameInput.value.trim();
     if (!name) { toast('Name your voice first.', 'bad'); return; }
-    if (!(state.settings.audio && state.settings.audio.elevenApiKey)) { await saveAudio(); }
+    if (!(state.settings.audio && state.settings.audio.elevenApiKeySet)) { await saveAudio(); }
     const samples = [];
     try {
       if (recordedBlob) samples.push(await blobToSample(recordedBlob, 'recording.webm'));
@@ -3092,6 +3125,7 @@ async function testAuth() {
 async function saveKindle() {
   // The delivery method is persisted the moment it's toggled; here we save the
   // text fields, reading SMTP inputs only when they're rendered (SMTP mode).
+  const wasSet = ((state.settings.kindle || {}).smtp || {}).passSet;
   const kindle = {
     toAddress: $('#s-k-to').value.trim(),
     preferredFormat: $('#s-k-format').value,
@@ -3107,6 +3141,7 @@ async function saveKindle() {
     };
   }
   await updateSettings({ kindle });
+  if ($('#s-smtp-pass')) afterKeySave('#s-smtp-pass', wasSet, ((state.settings.kindle || {}).smtp || {}).passSet);
   toast('Settings saved.', 'ok');
 }
 async function verifyKindle() {

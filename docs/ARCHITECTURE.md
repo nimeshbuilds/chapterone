@@ -80,13 +80,15 @@ The directory is Electron's `app.getPath('userData')`; the development package n
 - `images/<id>/`: generated/downloaded image files and rasterized artwork.
 - `audio/<id>/`: content-addressed chapter MP3s.
 - `exports/`: temporary/default book and audio exports.
-- `settings.json`, `settings.json.bak`: preferences and encrypted credential values. Main-process memory and the settings UI receive decrypted values.
+- `settings.json`, `settings.json.bak`: preferences and encrypted credential values. Only main-process memory receives decrypted values; the settings UI gets empty strings plus `geminiApiKeySet`, `images.geminiApiKeySet`, `audio.elevenApiKeySet` and `kindle.smtp.passSet` flags. A blank, missing or undefined key on save keeps the stored value, `null` clears it. Changing the SMTP host, port, TLS mode or username without a new password removes the stored password, and a custom provider's saved key and header values are kept only while its base URL keeps the same origin.
 - `customProviders` in the same settings files: custom OpenAI-compatible providers. The API key and header values are encrypted, and only the main process reads them. The window gets a redacted list through `custom:list`; `custom:save`, `custom:delete` and `custom:test` (provider id only) are the only ways to change or use them, and `settings:save` ignores the key.
 - Chromium local storage: reader preferences, playback positions and device selections.
 
 Books and exports are not encrypted. Credentials use Electron safeStorage (macOS Keychain / Windows DPAPI), so copying settings to another OS account is not a credential migration method. Removing a book deletes its book-specific images/audio; independent exported copies remain. Clear all data removes app-managed library artifacts, settings, backups and reader preferences, but not external exports, provider-side data, CLI credentials or OS backups.
 
 Each chapter can retain up to 20 previous prose revisions in its book JSON. Manual edits, successful AI rewrites and restores preserve the prose being replaced; no-op or failed changes add no version. Restoring changes prose only, preserving current titles, summaries, outline and artwork. Previous or removed text therefore remains locally available while retained, and history is unencrypted like the manuscript. Exports omit revision history. Deleting the book or clearing app data removes app-managed history but not independent backups or exported copies.
+
+Debug output: when the `CHAPTERONE_DEBUG` environment variable is set, the main process prints every renderer console message to its standard output with a `[renderer]` prefix. The renderer does not log settings, keys or manuscript text today, so none appear. Keep it that way when adding renderer logging, leave the variable unset in normal use, and review the output before sharing it.
 
 ## Testing and packaging
 

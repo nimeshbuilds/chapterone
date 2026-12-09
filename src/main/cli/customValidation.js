@@ -26,6 +26,11 @@ const TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 // Control characters other than horizontal tab (CR, LF, NUL, DEL, ...).
 const CONTROL_RE = /[\u0000-\u0008\u000a-\u001f\u007f]/;
 
+/** Scheme, host and port of a URL (default ports normalized), or null. */
+function originOf(url) {
+  try { return new URL(url).origin; } catch (_) { return null; }
+}
+
 function isCustomId(id) {
   return typeof id === 'string' && CUSTOM_ID_RE.test(id);
 }
@@ -81,7 +86,10 @@ function cleanText(value, label, max) {
 
 /**
  * Validate a provider submitted from the form. Blank secrets (API key or a
- * header value) mean "keep the saved value" when editing an existing provider.
+ * header value) mean "keep the saved value" when editing an existing provider,
+ * but only while the base URL keeps the same scheme, host and port. When that
+ * address changes, saved values are not carried over: a blank key is saved as
+ * no key and a blank saved header is saved with an empty value.
  * @param {object} input      untrusted form data
  * @param {object} [existing] the saved provider with the same id
  * @param {() => string} [newId]
@@ -101,12 +109,14 @@ function normalizeCustomProvider(input, existing = null, newId = null) {
   const baseUrl = validateBaseUrl(input.baseUrl);
   const model = cleanText(input.model, 'Model ID', LIMITS.model);
   if (/\s/.test(model)) throw new Error('Model ID cannot contain spaces.');
+  const origin = originOf(baseUrl);
+  const kept = existing && origin !== null && originOf(existing.baseUrl) === origin ? existing : null;
 
   if (input.apiKey != null && typeof input.apiKey !== 'string') throw new Error('API key must be text.');
   let apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
   if (apiKey.length > LIMITS.apiKey) throw new Error(`API keys are limited to ${LIMITS.apiKey} characters.`);
   if (CONTROL_RE.test(apiKey) || /\s/.test(apiKey)) throw new Error('API key cannot contain spaces or control characters.');
-  if (!apiKey && input.clearApiKey !== true && existing) apiKey = existing.apiKey || '';
+  if (!apiKey && input.clearApiKey !== true && kept) apiKey = kept.apiKey || '';
 
   const rawHeaders = input.headers == null ? [] : input.headers;
   if (!Array.isArray(rawHeaders)) throw new Error('Headers must be a list.');
@@ -122,9 +132,13 @@ function normalizeCustomProvider(input, existing = null, newId = null) {
     validateHeaderValue(value);
     value = value.trim();
     if (!value) {
-      const prev = existing && (existing.headers || []).find((x) => x.name.toLowerCase() === key);
-      if (!prev || !prev.value) throw new Error(`Enter a value for the ${hName} header.`);
-      value = prev.value;
+      const prev = kept && (kept.headers || []).find((x) => x.name.toLowerCase() === key);
+      const moved = existing && !kept && (existing.headers || []).some((x) => x.name.toLowerCase() === key);
+      // After an address change a saved value is not carried over: the header
+      // is kept with an empty value until a new one is entered.
+      if (moved) value = '';
+      else if (prev && prev.value) value = prev.value;
+      else throw new Error(`Enter a value for the ${hName} header.`);
     }
     return { name: hName, value };
   });

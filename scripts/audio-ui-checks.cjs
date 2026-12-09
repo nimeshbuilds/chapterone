@@ -91,7 +91,9 @@ module.exports = async function checkAudioExportUi(win, root, temp) {
     console.log('  Audio UI passed: uncached MP3 disclosure/cancel makes no request, approved export synthesizes once, cached export reuses audio.');
   } finally {
     await js(`window.api.deleteBook(${JSON.stringify(id)})`).catch(() => {});
-    await js(`window.api.saveSettings({audio:${JSON.stringify(savedSettings.audio)}})`).catch(() => {});
+    // Restore the earlier audio settings; a null removes the key the check saved.
+    const restoredAudio = { ...savedSettings.audio, elevenApiKey: savedSettings.audio.elevenApiKeySet ? '' : null };
+    await js(`window.api.saveSettings({audio:${JSON.stringify(restoredAudio)}})`).catch(() => {});
     await reload().catch(() => {});
     elevenlabs.listVoices = originals.listVoices;
     elevenlabs.tts = originals.tts;

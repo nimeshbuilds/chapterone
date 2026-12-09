@@ -959,3 +959,6 @@ input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 3px color-mix(in s
 .custom-header-row { display: flex; gap: 8px; align-items: center; }
 .custom-header-row input { flex: 1; min-width: 0; }
 .custom-engine-note { display: block; margin-top: 8px; max-width: 640px; }
+
+.saved-key-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -6px 0 14px; }
+.saved-key-note .hint { margin: 0; }
