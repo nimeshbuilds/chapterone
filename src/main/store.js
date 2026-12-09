@@ -54,6 +54,17 @@ function allowedSettings(update, shape, dropped, prefix = '') {
   return out;
 }
 
+/**
+ * Where a saved mail password is used: host, port, TLS mode and username, read
+ * the same way the mail transport reads them.
+ */
+function smtpDestination(smtp) {
+  const s = isPlainObject(smtp) ? smtp : {};
+  const port = Number(s.port) || 587;
+  return JSON.stringify([String(s.host == null ? '' : s.host).toLowerCase(), port,
+    s.secure != null ? !!s.secure : port === 465, String(s.user == null ? '' : s.user)]);
+}
+
 const getPath = (obj, keys) => keys.reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
 function deletePath(obj, keys) {
   const parent = keys.slice(0, -1).reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), obj);
@@ -220,6 +231,15 @@ class Store {
     }
     const merged = deepMerge(previous, update);
     for (const keys of cleared) setPath(merged, keys, '');
+    // A saved mail password belongs to the server and account it was saved for:
+    // changing the host, port, TLS mode or username without typing a new
+    // password removes it, so it is never sent to a different server.
+    const pass = ['kindle', 'smtp', 'pass'];
+    if (getPath(merged, pass) && typeof getPath(update, pass) !== 'string'
+      && smtpDestination(getPath(previous, ['kindle', 'smtp'])) !== smtpDestination(getPath(merged, ['kindle', 'smtp']))) {
+      setPath(merged, pass, '');
+      keysChanged = true;
+    }
     // The automatic fallback chain only ever holds built-in providers.
     if (Array.isArray(merged.chain)) merged.chain = merged.chain.filter((id) => PROVIDER_IDS.includes(id));
     const encoded = this._secrets(merged, true);

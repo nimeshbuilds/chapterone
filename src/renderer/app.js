@@ -2771,6 +2771,8 @@ function renderSettings() {
       h('label', { class: 'field' }, h('span', {}, 'SMTP password / app password'),
         h('input', { id: 's-smtp-pass', type: 'password', autocomplete: 'off' }))),
     savedKeyNote(sm.passSet, 'mail password', { kindle: { smtp: { pass: null } } }),
+    sm.passSet ? h('p', { class: 'hint', style: 'margin:-8px 0 14px' },
+      'Changing the host, port or username removes the saved password; enter it again with the new details.') : null,
   ] : [
     h('p', { class: 'hint', style: 'margin:2px 0 4px' },
       'On macOS, ChapterOne opens a Mail draft with the file attached. On Windows, it opens the folder so you can attach the file in your mail app or upload it to Send to Kindle. Use SMTP for automatic delivery on either platform.'),
