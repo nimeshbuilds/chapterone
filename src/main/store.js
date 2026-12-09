@@ -207,13 +207,13 @@ class Store {
       && !storedCustom.some((p) => p.id === update.provider)) {
       throw new Error('That custom provider no longer exists. Choose a provider in Settings.');
     }
-    // Saved keys and passwords: a blank or missing value keeps the saved one, a
-    // non-empty string replaces it, and an explicit null clears it.
+    // Saved keys and passwords: a blank, missing or undefined value keeps the
+    // saved one, a non-empty string replaces it, and an explicit null clears it.
     const cleared = [];
     let keysChanged = false;
     for (const keys of SECRET_PATHS) {
       const value = getPath(update, keys);
-      if (value === undefined) continue;
+      if (value === undefined) { deletePath(update, keys); continue; }
       if (value === null) { cleared.push(keys); deletePath(update, keys); if (getPath(previous, keys)) keysChanged = true; }
       else if (typeof value !== 'string' || !value.trim()) deletePath(update, keys);
       else if (value !== getPath(previous, keys)) keysChanged = true;
