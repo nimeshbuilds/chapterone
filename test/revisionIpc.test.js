@@ -41,7 +41,10 @@ function deferred() {
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chapterone-revision-ipc-'));
-  const store = new Store(dir);
+  const codec = { isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from('enc:' + s),
+    decryptString: (b) => b.toString().slice(4) };
+  const store = new Store(dir, { secretStorage: codec });
   store.saveBook({ id: 'book', title: 'Voyage', author: 'Test Author', status: 'complete',
     outline: [{ number: 1, title: 'Departure', summary: 'A voyage starts.' }],
     chapters: [{ number: 1, title: 'Departure', content: '# Departure\n\nOriginal prose.', words: 4 }] });

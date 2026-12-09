@@ -285,8 +285,9 @@ class Store {
       if (!encrypt && typeof value === 'object' && value.encrypted) {
         if (!this.secretStorage?.isEncryptionAvailable()) throw new Error('Unlock the OS credential store to read saved keys.');
         parent[key] = this.secretStorage.decryptString(Buffer.from(value.encrypted, 'base64'));
-      } else if (encrypt && typeof value === 'string' && this.secretStorage) {
-        if (!this.secretStorage.isEncryptionAvailable()
+      } else if (encrypt && typeof value === 'string') {
+        // Never fall back to plaintext: without secure storage, saving a key fails.
+        if (!this.secretStorage || !this.secretStorage.isEncryptionAvailable()
           || this.secretStorage.getSelectedStorageBackend?.() === 'basic_text') {
           throw new Error('Secure credential storage is unavailable. Unlock the OS credential store before saving keys.');
         }

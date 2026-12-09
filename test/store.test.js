@@ -6,9 +6,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { Store, deepMerge } = require('../src/main/store');
 
-function tmpStore() {
+// A reversible fake codec verifies the storage contract, not OS cryptography.
+const codec = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+  encryptString: (s) => Buffer.from('enc:' + s.split('').reverse().join('')),
+  decryptString: (b) => b.toString().slice(4).split('').reverse().join('') };
+
+function tmpStore(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-store-'));
-  return new Store(dir);
+  return new Store(dir, options);
 }
 
 test('default settings shape', () => {
@@ -60,7 +65,7 @@ test('book CRUD + list', () => {
 });
 
 test('clearAllData wipes books, media, exports and settings but keeps the app usable', () => {
-  const s = tmpStore();
+  const s = tmpStore({ secretStorage: codec });
   s.saveSettings({ audio: { elevenApiKey: 'secret' } });
   s.saveBook({ id: 'b1', title: 'One', chapters: [] });
   s.saveBook({ id: 'b2', title: 'Two', chapters: [] });
@@ -82,6 +87,27 @@ test('clearAllData wipes books, media, exports and settings but keeps the app us
   // …and the store still works (folders recreated, can save again).
   s.saveBook({ id: 'b3', title: 'Fresh', chapters: [] });
   assert.equal(s.listBooks().length, 1);
+});
+
+test('saving a key without secure storage fails and writes nothing', () => {
+  for (const options of [{}, { secretStorage: { isEncryptionAvailable: () => false } },
+    { secretStorage: { ...codec, getSelectedStorageBackend: () => 'basic_text' } }]) {
+    const s = tmpStore(options);
+    for (const patch of [{ audio: { elevenApiKey: 'plain-voice-key' } }, { images: { geminiApiKey: 'plain-image-key' } },
+      { geminiApiKey: 'plain-legacy-key' }, { kindle: { smtp: { pass: 'plain-mail-pass' } } }]) {
+      assert.throws(() => s.saveSettings(patch), /Secure credential storage is unavailable/);
+    }
+    assert.equal(fs.existsSync(s.settingsPath), false);
+    assert.equal(fs.existsSync(s.settingsPath + '.bak'), false);
+  }
+});
+
+test('settings without keys still save when secure storage is unavailable', () => {
+  const s = tmpStore();
+  const saved = s.saveSettings({ authorName: 'No Keys', audio: { elevenApiKey: '' }, kindle: { smtp: { host: 'smtp.example.test', pass: '' } } });
+  assert.equal(saved.authorName, 'No Keys');
+  assert.equal(new Store(s.baseDir).getSettings().authorName, 'No Keys');
+  assert.doesNotMatch(fs.readFileSync(s.settingsPath, 'utf8'), /encrypted/);
 });
 
 test('deepMerge does not mutate arrays into objects', () => {
