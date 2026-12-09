@@ -16,13 +16,52 @@ const SECRET_PATHS = [
   ['kindle', 'smtp', 'pass'],
 ];
 
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Names (never values) safe to print: short, printable, and few. */
+function printableNames(names) {
+  const shown = names.slice(0, 20).map((n) => String(n).replace(/[^A-Za-z0-9_.:-]/g, '?').slice(0, 60));
+  return shown.join(', ') + (names.length > shown.length ? `, and ${names.length - shown.length} more` : '');
+}
+
+/**
+ * Keep only the settings keys the app defines. `shape` is the default
+ * settings (plus legacy keys); a key outside it is dropped and its path is
+ * added to `dropped`. Presence flags such as `audio.elevenApiKeySet` and
+ * `customProviders` are removed without being reported.
+ */
+function allowedSettings(update, shape, dropped, prefix = '') {
+  const out = {};
+  for (const key of Object.keys(update)) {
+    const known = Object.prototype.hasOwnProperty.call(shape, key);
+    const isFlag = key.endsWith('Set') && Object.prototype.hasOwnProperty.call(shape, key.slice(0, -3));
+    if (!known) {
+      if (isFlag || (prefix === '' && key === 'customProviders')) continue;
+      dropped.push(prefix + key);
+      continue;
+    }
+    const value = update[key];
+    if (isPlainObject(shape[key])) {
+      if (isPlainObject(value)) out[key] = allowedSettings(value, shape[key], dropped, `${prefix}${key}.`);
+      else dropped.push(prefix + key);
+    } else if (isPlainObject(value) || Array.isArray(value) !== Array.isArray(shape[key])) {
+      if (value === null) out[key] = value; // an explicit null is allowed on any leaf
+      else dropped.push(prefix + key);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 /**
  * Tiny JSON-file persistence for settings and the book library.
  * Avoids native/ESM dependencies so it works everywhere Electron does.
  */
 class Store {
-  constructor(baseDir, { secretStorage } = {}) {
+  constructor(baseDir, { secretStorage, logger } = {}) {
     this.secretStorage = secretStorage;
+    this.logger = logger || console;
     this.baseDir = baseDir;
     this.booksDir = path.join(baseDir, 'books');
     this.exportsDir = path.join(baseDir, 'exports');
@@ -130,9 +169,13 @@ class Store {
   saveSettings(partial) {
     const previous = this.getSettings();
     const storedCustom = this._storedCustomProviders();
-    const update = partial && typeof partial === 'object' && !Array.isArray(partial) ? { ...partial } : {};
-    // Custom providers are only written through saveCustomProvider().
-    delete update.customProviders;
+    // Only settings keys the app defines are accepted; anything else is ignored,
+    // and only the names of ignored keys are logged. Custom providers are only
+    // written through saveCustomProvider().
+    const dropped = [];
+    const update = isPlainObject(partial)
+      ? allowedSettings(partial, { ...this.defaultSettings(), geminiApiKey: '' }, dropped) : {};
+    if (dropped.length) this.logger.warn(`[settings] ignored unknown setting keys: ${printableNames(dropped)}`);
     if (typeof update.provider === 'string' && update.provider.startsWith('custom:')
       && !storedCustom.some((p) => p.id === update.provider)) {
       throw new Error('That custom provider no longer exists. Choose a provider in Settings.');
