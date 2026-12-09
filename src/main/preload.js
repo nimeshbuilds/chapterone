@@ -19,6 +19,12 @@ contextBridge.exposeInMainWorld('api', {
   clearAllData: () => invoke('data:clear'),
   getModels: () => invoke('meta:models'),
 
+  // custom OpenAI-compatible providers (redacted views; keys are never returned)
+  listCustomProviders: () => invoke('custom:list'),
+  saveCustomProvider: (provider) => invoke('custom:save', provider),
+  deleteCustomProvider: (id) => invoke('custom:delete', id),
+  testCustomProvider: (id) => invoke('custom:test', id),
+
   // prerequisites
   checkPrerequisites: () => invoke('prereq:check'),
   checkAuth: (provider) => invoke('prereq:auth', provider),

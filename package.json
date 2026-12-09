@@ -65,17 +65,17 @@
     "sanitize-html": "2.18.2"
   },
   "devDependencies": {
-    "electron": "45.5.0",
+    "electron": "45.6.1",
     "electron-builder": "26.18.0"
   },
   "overrides": {
     "archiver-utils@5.0.2": {
       "glob": "14.0.7"
     },
-    "minimatch@9": "11.0.9",
-    "minimatch@10": "11.0.9",
+    "minimatch@9": "11.0.10",
+    "minimatch@10": "11.0.10",
     "tar": "8.0.2",
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.2"
   },
   "build": {
     "appId": "com.modulagent.chapterone",

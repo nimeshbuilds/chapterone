@@ -4,12 +4,22 @@ const { ClaudeAdapter } = require('./claudeAdapter');
 const { CodexAdapter } = require('./codexAdapter');
 const { GeminiAdapter } = require('./geminiAdapter');
 const { GrokAdapter } = require('./grokAdapter');
+const { OpenAICompatAdapter } = require('./openaiCompatAdapter');
+const { isCustomId } = require('./customValidation');
 const { ChainEngine } = require('./chainEngine');
 const { PROVIDER_IDS, PROVIDERS } = require('./models');
 const { run, probeVersion } = require('./spawn');
 
 /** Build a single adapter for a provider id from settings. */
 function buildAdapter(providerId, settings = {}) {
+  if (isCustomId(providerId)) {
+    // Custom providers come decrypted from the store (getEngineSettings) and
+    // are never substituted with another provider.
+    const list = Array.isArray(settings.customProviders) ? settings.customProviders : [];
+    const provider = list.find((p) => p && p.id === providerId);
+    if (!provider) throw new Error('The selected custom provider could not be found. Choose a provider in Settings.');
+    return new OpenAICompatAdapter(provider);
+  }
   const forceSubscription = settings.forceSubscription !== false;
   if (providerId === 'codex') {
     return new CodexAdapter({ command: settings.codexCommand, model: settings.codexModel, extraArgs: settings.codexExtraArgs, forceSubscription });
@@ -41,6 +51,7 @@ function resolveChain(settings = {}) {
  */
 function createEngine(settings = {}, overrides = {}) {
   const primary = settings.provider || 'claude';
+  if (isCustomId(primary)) return buildAdapter(primary, settings); // model comes from the provider entry
   const s = { ...settings };
   if (overrides.model != null) {
     s[`${primary}Model`] = overrides.model;
@@ -54,6 +65,11 @@ function createEngine(settings = {}, overrides = {}) {
  * @param {object} [opts] { onSwitch }
  */
 function createChainEngine(settings = {}, opts = {}) {
+  // A custom provider runs on its own: same-adapter retries only, no fallback
+  // to built-in providers, so requests stay with the endpoint the user chose.
+  if (isCustomId(settings.provider)) {
+    return new ChainEngine([buildAdapter(settings.provider, settings)], { onSwitch: opts.onSwitch });
+  }
   const ids = resolveChain(settings);
   const adapters = ids.map((id) => buildAdapter(id, settings));
   return new ChainEngine(adapters, { onSwitch: opts.onSwitch });
@@ -147,5 +163,5 @@ async function installProviderCli(providerId, opts = {}) {
 module.exports = {
   buildAdapter, resolveChain, createEngine, createChainEngine, checkPrerequisites,
   detectNpm, installProviderCli, verifyModel,
-  ClaudeAdapter, CodexAdapter, GeminiAdapter, GrokAdapter, ChainEngine,
+  ClaudeAdapter, CodexAdapter, GeminiAdapter, GrokAdapter, OpenAICompatAdapter, ChainEngine,
 };

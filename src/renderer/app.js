@@ -12,6 +12,7 @@ const state = {
   prereq: null,
   authStatus: null, // { claude:{installed,signedIn}, codex:{...}, gemini:{...} }
   models: { claude: [], codex: [], gemini: [], providers: [], imageModels: [], audioModels: [] },
+  customProviders: [], // redacted views only: { id, name, baseUrl, model, hasKey, headers:[{name,hasValue}] }
   draftSpec: null,
   clarify: null,
   job: null,
@@ -252,7 +253,11 @@ async function refreshPrereq() {
   const auth = state.authStatus && state.authStatus[provider];
 
   const isGemini = provider === 'gemini';
-  if (active && active.found) {
+  if (isCustomProvider(provider) && providerReady(provider)) {
+    pill.className = 'pill ok';
+    pill.textContent = `● ${name} · custom provider`;
+    banner.classList.add('hidden');
+  } else if (active && active.found) {
     if (!auth) {
       pill.className = 'pill'; // unknown yet — auth/connectivity probe running
       pill.textContent = `● ${name} · ${isGemini ? 'testing connection…' : 'checking sign-in…'}`;
@@ -344,7 +349,24 @@ function authOf(id) { return (state.authStatus && state.authStatus[id]) || null;
 // ---------- shared engine controls ----------
 function providerLabel(id) {
   const p = (state.models.providers || []).find((x) => x.id === id);
-  return p ? p.label : id;
+  if (p) return p.label;
+  const c = customProviderById(id);
+  return c ? c.name : (isCustomProvider(id) ? 'Custom provider' : id);
+}
+function isCustomProvider(id) { return typeof id === 'string' && id.startsWith('custom:'); }
+function customProviderById(id) { return (state.customProviders || []).find((p) => p.id === id) || null; }
+/** Can this provider write right now? A saved custom provider is ready. */
+function providerReady(id) {
+  if (isCustomProvider(id)) return !!customProviderById(id);
+  return !!(state.prereq && state.prereq[id] && state.prereq[id].found);
+}
+async function refreshCustomProviders() {
+  try { state.customProviders = await api.listCustomProviders(); } catch (_) { state.customProviders = []; }
+}
+async function selectCustomProvider(id) {
+  await updateSettings({ provider: id });
+  await refreshPrereq();
+  renderEngineBarInPlace();
 }
 /** Human label for the chapter-illustration method a job is using. */
 function imageMethodLabel(spec) {
@@ -561,11 +583,19 @@ function engineBar() {
     const cls = [provider === p.id ? 'active' : '', signedIn ? 'found' : (found ? 'warn' : '')].filter(Boolean).join(' ');
     seg.append(h('button', { class: cls, title, onClick: () => switchProvider(p.id) }, h('span', { class: 'sdot' }), p.label));
   }
+  for (const c of (state.customProviders || [])) {
+    seg.append(h('button', { class: [provider === c.id ? 'active' : '', 'found custom'].filter(Boolean).join(' '),
+      title: `${c.name}: custom provider (${c.model})`, onClick: () => selectCustomProvider(c.id) }, h('span', { class: 'sdot' }), c.name));
+  }
+  const customNote = isCustomProvider(provider)
+    ? h('span', { class: 'hint custom-engine-note' }, `${providerLabel(provider)} writes on its own: the fallback chain below applies only to built-in engines, and web research is not available. Prompts and manuscript excerpts are sent to the endpoint you configure.`)
+    : null;
   const bar = h('div', { class: 'engine-bar card', id: 'engine-bar' },
     h('div', { class: 'engine-row' },
       h('div', { class: 'engine-col' },
         h('span', { class: 'mini-label' }, 'Primary engine'),
-        seg)),
+        seg,
+        customNote)),
     h('div', { class: 'engine-row', style: 'margin-top:14px;flex-direction:column;align-items:stretch;gap:8px' },
       h('div', { class: 'preset-row' },
         h('span', { class: 'mini-label' }, 'Engines, models & automatic fallback chain'),
@@ -589,7 +619,7 @@ function renderEngineBarInPlace() {
   if (old) old.replaceWith(engineBar());
   const summary = $('.writing-options summary');
   if (summary) summary.textContent = writingOptionsLabel();
-  const ready = state.prereq && state.prereq[state.settings.provider || 'claude']?.found;
+  const ready = providerReady(state.settings.provider || 'claude');
   for (const [id, label] of [['btn-clarify', 'Continue →'], ['btn-skip', 'Skip questions & write now'], ['btn-kids-go', 'Write the kids book']]) {
     const button = document.getElementById(id);
     if (button) { button.disabled = !ready; button.textContent = ready ? label : 'Connect an AI engine to write'; }
@@ -1141,7 +1171,7 @@ function readSpec() {
 function renderCreate() {
   if (state.view === 'create' && $('#f-request')) state.draftSpec = readSpec();
   const provider = (state.settings && state.settings.provider) || 'claude';
-  const ready = state.prereq && state.prereq[provider] && state.prereq[provider].found;
+  const ready = providerReady(provider);
   const head = pageHeading('A NEW BEGINNING', 'Start with an idea', 'A few sentences are enough. You’ll shape the chapter plan before the first draft begins.');
 
   const actions = h('div', { class: 'btn-row' },
@@ -1164,7 +1194,7 @@ const KIDS_AGES = [
 ];
 function renderKidsCreate() {
   const provider = (state.settings && state.settings.provider) || 'claude';
-  const ready = state.prereq && state.prereq[provider] && state.prereq[provider].found;
+  const ready = providerReady(provider);
   const v = state.kidsDraft || {};
   const head = pageHeading('SMALL READERS, BIG IMAGINATIONS', 'A story just for them', 'Choose their age and a little spark of adventure. Reading level, length, and illustration guidance adapt to your reader.');
 
@@ -2567,6 +2597,130 @@ function providerStatusRow(key, label) {
     h('span', { style: 'display:flex;align-items:center;gap:10px' }, ...actions.filter(Boolean)));
 }
 
+// ---------- custom OpenAI-compatible providers ----------
+const CUSTOM_DISCLOSURE = 'Prompts and manuscript excerpts are sent to the endpoint you configure.';
+const CUSTOM_HEADER_DENYLIST = ['host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'proxy-authorization', 'te', 'upgrade', 'keep-alive'];
+
+/** Form feedback only; the main process validates everything again on save. */
+function customFormProblem(v) {
+  if (!v.name.trim()) return 'Enter a name.';
+  let url;
+  try { url = new URL(v.baseUrl.trim()); } catch (_) { return 'Enter the full base URL, for example https://api.example.com/v1'; }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return 'Use https:// (plain http:// works only for localhost).';
+  if (!v.model.trim()) return 'Enter the model ID.';
+  for (const hd of v.headers) {
+    if (!hd.name.trim()) return 'Every header needs a name.';
+    if (CUSTOM_HEADER_DENYLIST.includes(hd.name.trim().toLowerCase())) return `The ${hd.name.trim()} header is managed by ChapterOne.`;
+  }
+  return '';
+}
+
+/** Settings card: list, add/edit form, test, delete. Secrets are never prefilled. */
+function customProvidersCard() {
+  const card = h('div', { class: 'card custom-providers-card' });
+  const render = () => {
+    const s = state.settings;
+    const list = h('div', { class: 'custom-provider-list' });
+    if (!state.customProviders.length) list.append(h('p', { class: 'hint' }, 'No custom providers yet.'));
+    for (const p of state.customProviders) {
+      const inUse = s.provider === p.id;
+      const status = h('span', { class: 'hint custom-test-result', role: 'status' });
+      const test = async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        status.textContent = 'Testing…';
+        try {
+          const r = await api.testCustomProvider(p.id);
+          status.textContent = r.detail;
+          status.className = `hint custom-test-result ${r.ok ? 'ok' : 'bad'}`;
+        } catch (err) {
+          status.textContent = err.message;
+          status.className = 'hint custom-test-result bad';
+        }
+        btn.disabled = false;
+      };
+      const remove = async () => {
+        if (!(await confirmDialog(`Delete ${p.name}?`, 'Its saved key and headers are removed from this computer.', 'Delete provider'))) return;
+        try {
+          await api.deleteCustomProvider(p.id);
+          await refreshCustomProviders();
+          state.settings = await api.getSettings();
+          await refreshPrereq();
+          render();
+          renderEngineBarInPlace();
+        } catch (err) { toast(err.message, 'bad'); }
+      };
+      const meta = [p.baseUrl, p.model, p.hasKey ? 'API key saved' : 'no API key'];
+      if (p.headers.length) meta.push(`headers: ${p.headers.map((x) => x.name).join(', ')}`);
+      list.append(h('div', { class: `custom-provider ${inUse ? 'in-use' : ''}`, 'data-custom-id': p.id },
+        h('div', { class: 'custom-provider-head' }, h('strong', {}, p.name), inUse ? h('span', { class: 'chain-tag apikey' }, 'in use') : null),
+        h('div', { class: 'hint custom-provider-meta' }, meta.join(' · ')),
+        h('div', { class: 'btn-row' },
+          inUse ? null : h('button', { class: 'btn btn-gold btn-sm', onClick: async () => { await selectCustomProvider(p.id); render(); toast(`Now writing with ${p.name}`, 'ok'); } }, 'Use this provider'),
+          h('button', { class: 'btn btn-ghost btn-sm', onClick: test }, 'Test connection'),
+          h('button', { class: 'btn btn-ghost btn-sm', onClick: () => openForm(p) }, 'Edit'),
+          h('button', { class: 'btn btn-ghost btn-sm', onClick: remove }, 'Delete')),
+        status));
+    }
+    card.replaceChildren(
+      h('p', { class: 'section-title' }, 'Custom providers (OpenAI-compatible)'),
+      h('p', { class: 'hint custom-disclosure' }, CUSTOM_DISCLOSURE),
+      h('p', { class: 'hint', style: 'margin-bottom:14px' }, 'Connect any service with an OpenAI-compatible chat completions API, including one running on this computer. Enter the base URL up to and including /v1. The API key and header values are stored encrypted on this computer and are never shown again. A custom provider writes on its own (it is not part of the automatic fallback chain), and web research is not available with it.'),
+      list,
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-primary btn-sm', id: 'cp-add', onClick: () => openForm(null) }, '+ Add custom provider')));
+  };
+  const openForm = (existing) => {
+    const rows = h('div', { class: 'custom-header-rows' });
+    const addRow = (name = '', saved = false) => {
+      const row = h('div', { class: 'custom-header-row' },
+        h('input', { class: 'ch-name', 'aria-label': 'Header name', placeholder: 'Header name', value: name, autocomplete: 'off', spellcheck: 'false' }),
+        h('input', { class: 'ch-value', type: 'password', 'aria-label': 'Header value', placeholder: saved ? 'saved, leave blank to keep' : 'value', value: '', autocomplete: 'off' }),
+        h('button', { class: 'icon-btn danger', title: 'Remove header', onClick: () => row.remove() }, '✕'));
+      rows.append(row);
+    };
+    (existing ? existing.headers : []).forEach((hd) => addRow(hd.name, hd.hasValue));
+    const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+    const nameIn = h('input', { id: 'cp-name', value: existing ? existing.name : '', placeholder: 'My endpoint', autocomplete: 'off' });
+    const urlIn = h('input', { id: 'cp-url', value: existing ? existing.baseUrl : '', placeholder: 'https://api.example.com/v1', autocomplete: 'off', spellcheck: 'false' });
+    const modelIn = h('input', { id: 'cp-model', value: existing ? existing.model : '', placeholder: 'exact model id', autocomplete: 'off', spellcheck: 'false' });
+    const keyIn = h('input', { id: 'cp-key', type: 'password', value: '', autocomplete: 'off',
+      placeholder: existing && existing.hasKey ? 'saved, leave blank to keep' : 'optional for local servers' });
+    const error = h('p', { class: 'hint custom-form-error', role: 'alert' });
+    async function save() {
+      const values = { name: nameIn.value, baseUrl: urlIn.value, model: modelIn.value, apiKey: keyIn.value,
+        headers: [...rows.querySelectorAll('.custom-header-row')].map((r) => ({ name: r.querySelector('.ch-name').value, value: r.querySelector('.ch-value').value })) };
+      if (existing) values.id = existing.id;
+      const problem = customFormProblem(values);
+      if (problem) { error.textContent = problem; return; }
+      try {
+        const saved = await api.saveCustomProvider(values);
+        keyIn.value = '';
+        await refreshCustomProviders();
+        render();
+        renderEngineBarInPlace();
+        toast(`Saved ${saved.name}`, 'ok');
+      } catch (err) { error.textContent = err.message; }
+    }
+    card.replaceChildren(h('div', { class: 'custom-form' },
+      h('p', { class: 'section-title' }, existing ? `Edit ${existing.name}` : 'Add a custom provider'),
+      h('p', { class: 'hint custom-disclosure' }, CUSTOM_DISCLOSURE),
+      h('div', { class: 'row' }, field('Name', nameIn), field('Model ID', modelIn)),
+      field('Base URL (up to /v1)', urlIn),
+      field('API key (sent as a Bearer token unless you add an Authorization header)', keyIn),
+      h('span', { class: 'mini-label' }, 'Optional headers'),
+      rows,
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-ghost btn-sm', onClick: () => addRow() }, '+ Add header')),
+      error,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn btn-primary btn-sm', id: 'cp-save', onClick: save }, 'Save provider'),
+        h('button', { class: 'btn btn-ghost btn-sm', onClick: render }, 'Cancel'))));
+    nameIn.focus();
+  };
+  render();
+  return card;
+}
+
 // ---------- SETTINGS ----------
 function renderSettings() {
   const s = state.settings;
@@ -2591,6 +2745,8 @@ function renderSettings() {
       h('button', { class: 'btn btn-ghost btn-sm', onClick: saveEngineCmds }, 'Save commands'),
       h('button', { class: 'btn btn-ghost btn-sm', onClick: () => recheck() }, 'Re-check CLIs'),
       h('button', { class: 'btn btn-ghost btn-sm', id: 'btn-auth', onClick: testAuth }, 'Check sign-in')));
+
+  const customCard = customProvidersCard();
 
   const k = s.kindle || {};
   const sm = k.smtp || {};
@@ -2693,14 +2849,14 @@ function renderSettings() {
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-danger-solid btn-sm', onClick: () => clearAllDataModal() }, '🗑  Clear all my data')));
 
-  const sections = [['writing', 'Writing', engineCard], ['images', 'Illustrations', imageCard], ['audio', 'Narration', audioCard], ['delivery', 'Kindle & email', kindleCard], ['data', 'Your data', dangerCard]];
+  const sections = [['writing', 'Writing', engineCard], ['custom', 'Custom providers', customCard], ['images', 'Illustrations', imageCard], ['audio', 'Narration', audioCard], ['delivery', 'Kindle & email', kindleCard], ['data', 'Your data', dangerCard]];
   const jumpNav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
   sections.forEach(([key, label, card]) => {
     card.id = `settings-${key}`;
     card.setAttribute('tabindex', '-1');
     jumpNav.append(h('button', { class: 'settings-jump', onClick: () => { card.scrollIntoView({ block: 'start' }); card.focus({ preventScroll: true }); } }, label));
   });
-  mount(h('div', { class: 'view settings-view' }, head, jumpNav, engineCard, imageCard, audioCard, kindleCard, dangerCard));
+  mount(h('div', { class: 'view settings-view' }, head, jumpNav, engineCard, customCard, imageCard, audioCard, kindleCard, dangerCard));
 }
 
 /** Type-to-confirm modal that erases every local artifact the app created. */
@@ -2734,6 +2890,7 @@ function clearAllDataModal() {
       localStorage.clear();
       closeModal(overlay);
       state.settings = await api.getSettings(); // back to fresh defaults
+      await refreshCustomProviders();
       state.authStatus = null;
       state.draftSpec = null; state.kidsDraft = null; state.libQuery = ''; state.job = null;
       toast('✅ All ChapterOne data cleared — books, images, audio, exports, and settings.', 'ok');
@@ -2978,6 +3135,7 @@ if (api.onMenu) {
   document.body.classList.add(`platform-${plat}`);
   try { state.settings = await api.getSettings(); } catch (_) { state.settings = { provider: 'claude' }; }
   try { state.models = await api.getModels(); } catch (_) { /* defaults */ }
+  await refreshCustomProviders();
   await refreshPrereq();
   go('library');
   refreshAuthStatus(); // background: determine which CLIs are signed in
