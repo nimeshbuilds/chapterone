@@ -3,7 +3,8 @@
 const REDACTED = '[redacted]';
 const MIN_PREFIX = 8;
 const DETAIL_LIMIT = 200;
-// Values shorter than this are masked as whole tokens, in provider text only.
+// Values shorter than this are masked as whole tokens only, in provider text
+// and in error replies to the window.
 const SHORT_BELOW = 8;
 
 /**
@@ -16,7 +17,9 @@ const SHORT_BELOW = 8;
  * and numbers in the app's own messages ("HTTP 401"), so they are handled
  * apart:
  *   scrub(text)               masks every value; short ones only as whole
- *                             tokens. Use it on text the provider supplied.
+ *                             tokens. Use it on text the provider supplied
+ *                             and on error replies to the window, where a
+ *                             short saved value may also hide a matching word.
  *   scrub.wholeMessage(text)  masks long values only. Use it on a message that
  *                             also holds the app's own words, or on raw JSON.
  *   scrub.limit(text, n)      masks like wholeMessage, then cuts to n
