@@ -2707,6 +2707,9 @@ function customProvidersCard() {
       h('p', { class: 'hint custom-disclosure' }, CUSTOM_DISCLOSURE),
       h('div', { class: 'row' }, field('Name', nameIn), field('Model ID', modelIn)),
       field('Base URL (up to /v1)', urlIn),
+      existing && (existing.hasKey || existing.headers.some((hd) => hd.hasValue))
+        ? h('p', { class: 'hint', style: 'margin:-8px 0 14px' }, 'Saved key and header values stay with this address. If you change the scheme, host or port, enter them again.')
+        : null,
       field('API key (sent as a Bearer token unless you add an Authorization header)', keyIn),
       h('span', { class: 'mini-label' }, 'Optional headers'),
       rows,
